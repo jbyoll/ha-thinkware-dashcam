@@ -78,8 +78,7 @@ Front and Rear views, step through clips with the arrow keys, or download it.
 G-sensor (10 times a second). The player shows the route on a map with a
 marker that follows the video, plus a speed and G-force graph with the impact
 moment marked. Click the graph to jump. Cards show top speed and peak G.
-Map tiles come from OpenStreetMap, loaded by your browser only while a clip
-with GPS is open.
+The map is Home Assistant's own map (same tiles and theme as the Map card).
 
 Thumbnails are made with ffmpeg (built into Home Assistant) and kept in a
 hidden `.thumbs` folder next to the clips.
