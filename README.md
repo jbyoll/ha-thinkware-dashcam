@@ -1,4 +1,10 @@
-# Thinkware Dash Cam for Home Assistant
+![Thinkware Dash Cam Sync](images/banner.png)
+
+# Thinkware Dash Cam Sync for Home Assistant
+
+> **Unofficial.** A community project, not affiliated with or endorsed by
+> Thinkware. "Thinkware" is a trademark of its owner and is used here only to say
+> which cameras this works with.
 
 Automatically downloads new recordings from a Thinkware dash cam whenever the car
 is home and the camera is on your Wi-Fi, saves them to a folder (e.g. a NAS share)
@@ -41,7 +47,7 @@ Files are saved as:
 
 1. HACS > Integrations > ⋮ > Custom repositories > add
    `https://github.com/jbyoll/ha-thinkware-dashcam` (type: Integration).
-2. Install **Thinkware Dash Cam**, restart Home Assistant.
+2. Install **Thinkware Dash Cam Sync**, restart Home Assistant.
 
 ## Set up
 
@@ -51,7 +57,7 @@ Files are saved as:
 3. Create the destination folder. For a NAS: *Settings > System > Storage >
    Add network storage*, usage **Media**, name e.g. `dashcam`. It appears as
    `/media/dashcam` and in the Media browser under *My media*.
-4. *Settings > Devices & services > Add integration > Thinkware Dash Cam*, with
+4. *Settings > Devices & services > Add integration > Thinkware Dash Cam Sync*, with
    the car at home. Enter the IP and folder, and pick the types and cameras to sync.
 
 ## Entities

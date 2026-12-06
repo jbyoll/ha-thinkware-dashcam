@@ -1,6 +1,6 @@
 {
   "domain": "thinkware_dashcam",
-  "name": "Thinkware Dash Cam",
+  "name": "Thinkware Dash Cam Sync",
   "codeowners": ["@jbyoll"],
   "config_flow": true,
   "dependencies": [],
@@ -9,5 +9,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/jbyoll/ha-thinkware-dashcam/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
