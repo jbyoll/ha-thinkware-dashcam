@@ -72,6 +72,10 @@ _REPLY_TIMEOUT = 20      # seconds to wait for a command reply
 _DATA_TIMEOUT = 60       # seconds without a single data byte = stalled
 
 
+class _RestartNeeded(Exception):
+    """A resume offset the camera can't continue from: start the file again."""
+
+
 class ThinkwareError(Exception):
     """Any failure talking to the camera."""
 
@@ -286,43 +290,60 @@ class ThinkwareClient:
         sink: Callable[[bytes], "asyncio.Future | None"],
         progress: Callable[[int, int], None] | None = None,
         offset: int = 0,
+        on_restart: Callable[[], "asyncio.Future"] | None = None,
     ) -> tuple[str, str | None]:
         """Stream ``cam_path`` (from ``offset``) into ``sink``.
 
         Returns (md5 of the bytes received, md5 the camera reported or None).
         The caller decides whether they match: after a resume the camera's
         md5 may cover the whole file rather than just this part.
+
+        On a resume the camera still reports the *whole* file size and sends
+        the bytes from ``offset`` on (seen on the U1000 Plus). If it sends
+        the file from the start instead (data begins with the MP4 header),
+        ``on_restart`` is awaited and the whole file is received.
         """
         assert self._data_r is not None
         reply = await self._command(
             {"msg_id": MSG_GET_FILE, "param": cam_path, "offset": offset, "fetch_size": 0}
         )
-        size = int(reply.get("size", 0))  # bytes the camera will send now
+        size = int(reply.get("size", 0))  # whole file size
+        if offset and offset >= size:
+            # Our partial file is as long as (or longer than) the real one.
+            await self._cancel(cam_path)
+            raise _RestartNeeded
+        expected = size - offset          # bytes still to come
         md5 = hashlib.md5()  # noqa: S324 - integrity check only, cam uses md5
         received = 0
+        first = True
         try:
-            while received < size:
+            while received < expected:
                 try:
                     chunk = await asyncio.wait_for(
-                        self._data_r.read(min(_CHUNK, size - received)), _DATA_TIMEOUT
+                        self._data_r.read(min(_CHUNK, expected - received)), _DATA_TIMEOUT
                     )
                 except asyncio.TimeoutError as err:
-                    raise ThinkwareError(f"Download stalled at {received}/{size}") from err
+                    raise ThinkwareError(
+                        f"Download stalled at {offset + received}/{size}"
+                    ) from err
                 if not chunk:
-                    raise ThinkwareError(f"Data socket closed at {received}/{size}")
+                    raise ThinkwareError(f"Data socket closed at {offset + received}/{size}")
+                if first:
+                    first = False
+                    if offset and chunk[4:8] == b"ftyp":
+                        # Camera ignored the offset: it is sending everything.
+                        _LOGGER.debug("Camera ignored resume offset for %s", cam_path)
+                        if on_restart:
+                            await on_restart()
+                        offset, expected = 0, size
                 md5.update(chunk)
                 received += len(chunk)
                 await sink(chunk)
                 if progress:
-                    progress(received, size)
+                    progress(offset + received, size)
         except BaseException:
             # Tell the cam to stop streaming so the session stays usable.
-            try:
-                await asyncio.wait_for(
-                    self._command({"msg_id": MSG_CANCEL_GET_FILE, "param": cam_path}), 5
-                )
-            except Exception:  # noqa: BLE001
-                pass
+            await self._cancel(cam_path)
             raise
 
         # The cam reports its own md5 once the transfer completes.
@@ -332,6 +353,15 @@ class ThinkwareClient:
             if isinstance(item, dict) and "md5sum" in item:
                 cam_md5 = item["md5sum"]
         return md5.hexdigest(), (cam_md5.lower() if cam_md5 else None)
+
+    async def _cancel(self, cam_path: str) -> None:
+        """Ask the camera to stop streaming a file (best effort)."""
+        try:
+            await asyncio.wait_for(
+                self._command({"msg_id": MSG_CANCEL_GET_FILE, "param": cam_path}), 5
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     async def download(
         self,
@@ -354,34 +384,15 @@ class ThinkwareClient:
         part = dest + ".part"
         await executor(os.makedirs, os.path.dirname(dest), 0o755, True)
         offset = await executor(_size_or_zero, part)
-        handle = await executor(open, part, "ab" if offset else "wb")
-        state = {"first": True, "offset": offset}
-
-        async def sink(chunk: bytes) -> None:
-            if state["first"]:
-                state["first"] = False
-                # MP4s start with "....ftyp": the camera sent the whole file.
-                if state["offset"] and chunk[4:8] == b"ftyp":
-                    _LOGGER.debug("Camera ignored resume offset for %s", cam_file.name)
-                    await executor(handle.seek, 0)
-                    await executor(handle.truncate, 0)
-                    state["offset"] = 0
-            await executor(handle.write, chunk)
-
-        def report(done: int, total: int) -> None:
-            if progress:
-                progress(state["offset"] + done, state["offset"] + total)
-
         try:
-            local, cam_md5 = await self._get_file(cam_file.cam_path, sink, report, offset)
-            await executor(handle.close)
-        except BaseException:
-            # Keep what we have; the next sync resumes from here.
-            await executor(handle.close)
-            raise
+            local, cam_md5, offset = await self._fetch_part(cam_file, part, offset, executor, progress)
+        except _RestartNeeded:
+            # Partial file can't be continued: throw it away, fetch it all.
+            await executor(_remove_quietly, part)
+            local, cam_md5, offset = await self._fetch_part(cam_file, part, 0, executor, progress)
 
         ok = cam_md5 is None or cam_md5 == local
-        if not ok and state["offset"]:
+        if not ok and offset:
             # After a resume the camera's md5 may be of the whole file.
             ok = cam_md5 == await executor(_md5_file, part)
         if not ok:
@@ -389,6 +400,34 @@ class ThinkwareClient:
             raise ThinkwareError(f"md5 mismatch for {cam_file.name}")
         await executor(os.replace, part, dest)
         return await executor(os.path.getsize, dest)
+
+    async def _fetch_part(
+        self, cam_file: CamFile, part: str, offset: int, executor: Callable, progress
+    ) -> tuple[str, str | None, int]:
+        """Append the camera's bytes from ``offset`` to ``part``.
+
+        Returns (md5 of bytes received, camera md5, offset actually used).
+        """
+        handle = await executor(open, part, "ab" if offset else "wb")
+        used = {"offset": offset}
+
+        async def sink(chunk: bytes) -> None:
+            await executor(handle.write, chunk)
+
+        async def restart() -> None:
+            # Camera sent the file from the start: drop what we had.
+            await executor(handle.seek, 0)
+            await executor(handle.truncate, 0)
+            used["offset"] = 0
+
+        try:
+            local, cam_md5 = await self._get_file(
+                cam_file.cam_path, sink, progress, offset, restart
+            )
+        finally:
+            # On error the part is kept: the next sync resumes from here.
+            await executor(handle.close)
+        return local, cam_md5, used["offset"]
 
 
 def _size_or_zero(path: str) -> int:
