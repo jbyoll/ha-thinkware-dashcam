@@ -27,6 +27,7 @@ from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.http import KEY_HASS
 
+from .telemetry import dynamic_g
 from .const import (
     DOMAIN,
     PANEL_COMPONENT,
@@ -66,6 +67,7 @@ async def async_setup_api(hass: HomeAssistant) -> None:
     hass.http.register_view(ThumbView())
     websocket_api.async_register_command(hass, ws_clips)
     websocket_api.async_register_command(hass, ws_sync)
+    websocket_api.async_register_command(hass, ws_telemetry)
 
 
 async def async_register_panel(hass: HomeAssistant) -> None:
@@ -122,6 +124,11 @@ async def ws_clips(
                 "pending": st.pending,
                 "current_file": st.current_file,
                 "current_progress": st.current_progress,
+                "run_total": st.run_total,
+                "run_done": st.run_done,
+                "progress": st.progress,
+                "speed": st.speed,
+                "eta": st.eta.isoformat() if st.eta else None,
                 "last_sync_finished": (
                     st.last_sync_finished.isoformat() if st.last_sync_finished else None
                 ),
@@ -163,6 +170,30 @@ async def ws_sync(
             connection.send_result(msg["id"])
             return
     connection.send_error(msg["id"], "not_found", "Camera not found")
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/telemetry",
+        vol.Required("entry_id"): str,
+        vol.Required("name"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_telemetry(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """GPS track, G-sensor samples and impact curve of one clip file."""
+    for entry in _loaded_entries(hass):
+        if entry.entry_id == msg["entry_id"]:
+            data = await entry.runtime_data.library.async_telemetry(msg["name"])
+            if data is None:
+                break
+            # Gravity-free acceleration for the graph, computed on request.
+            data = {**data, "dyn": dynamic_g(data["g"], data["dt"])}
+            connection.send_result(msg["id"], data)
+            return
+    connection.send_error(msg["id"], "not_found", "No telemetry for this clip")
 
 
 class ThumbView(HomeAssistantView):

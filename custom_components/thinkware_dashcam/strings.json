@@ -86,6 +86,15 @@
       },
       "last_download": {
         "name": "Last download"
+      },
+      "sync_progress": {
+        "name": "Sync progress"
+      },
+      "sync_eta": {
+        "name": "Sync finishes"
+      },
+      "download_speed": {
+        "name": "Download speed"
       }
     },
     "event": {
@@ -103,6 +112,11 @@
             }
           }
         }
+      }
+    },
+    "device_tracker": {
+      "last_position": {
+        "name": "Last position"
       }
     }
   }

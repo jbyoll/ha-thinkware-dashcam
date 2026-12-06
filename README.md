@@ -74,6 +74,11 @@ clip, grouped by day with thumbnails. Filter by type (Event, Parking...),
 camera (Front/Rear) and period; click a clip to play it, switch between the
 Front and Rear views, step through clips with the arrow keys, or download it.
 
+**GPS and G-force.** Thinkware clips carry the camera's GPS (once a second) and
+G-sensor (10 times a second). The player shows the route on a map with a
+marker that follows the video, plus a speed and G-force graph with the impact
+moment marked. Click the graph to jump. Cards show top speed and peak G.
+
 Thumbnails are made with ffmpeg (built into Home Assistant) and kept in a
 hidden `.thumbs` folder next to the clips.
 
@@ -87,6 +92,10 @@ hidden `.thumbs` folder next to the clips.
 | `binary_sensor.*_online` | Camera reachable (car is home) |
 | `sensor.*_sync_status` | offline / idle / syncing / error. Attributes: current file, progress, last error, files on camera |
 | `sensor.*_files_pending` | Files left in the current sync |
+| `sensor.*_sync_progress` | % of the current sync (attributes: files done / total) |
+| `sensor.*_sync_finishes` | Estimated finish time of the current sync |
+| `sensor.*_download_speed` | Average download speed of the current sync (MB/s) |
+| `device_tracker.*_last_position` | Where the car was in its newest clip with a GPS fix (not live) |
 | `sensor.*_last_download` | Time of the last completed download (attribute `path`) |
 | `button.*_sync_now` | Check and sync immediately |
 | `event.*_new_clip` | Fires for every downloaded file (event type = clip type), so downloads show in the logbook and can trigger automations |

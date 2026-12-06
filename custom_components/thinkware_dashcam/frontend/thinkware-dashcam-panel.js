@@ -171,10 +171,22 @@ class ThinkwareDashcamPanel extends HTMLElement {
     return cams
       .map((c) => {
         let text = { offline: "Car away", idle: "Online", syncing: "Syncing", error: "Error" }[c.status] || c.status;
-        if (c.status === "syncing" && c.pending) text += ` · ${c.pending} left`;
+        if (c.status === "syncing" && c.run_total) {
+          // e.g. "Syncing 3/40 · 8% · ~45 min left"
+          text += ` ${c.run_done}/${c.run_total}`;
+          if (c.progress != null) text += ` · ${Math.round(c.progress)}%`;
+          if (c.eta) {
+            const mins = Math.max(1, Math.round((new Date(c.eta) - Date.now()) / 60000));
+            text += mins >= 90 ? ` · ~${Math.round(mins / 60)} h left` : ` · ~${mins} min left`;
+          }
+        }
         const title = c.last_error ? esc(c.last_error) : c.last_sync_finished ? `Last sync ${new Date(c.last_sync_finished).toLocaleString()}` : "";
         if (this._multi()) text = `${c.title}: ${text}`;
-        return `<span class="status s-${esc(c.status)}" title="${title}"><span class="dot"></span>${esc(text)}</span>`;
+        const bar =
+          c.status === "syncing" && c.progress != null
+            ? `<span class="bar"><span style="width:${Math.min(100, c.progress)}%"></span></span>`
+            : "";
+        return `<span class="status s-${esc(c.status)}" title="${title}"><span class="dot"></span>${esc(text)}${bar}</span>`;
       })
       .join("");
   }
@@ -220,8 +232,19 @@ class ThinkwareDashcamPanel extends HTMLElement {
           <span class="badge" style="background:${m.color}">${esc(m.label)}</span>
           <span class="chans">${Object.keys(clip.channels).sort().map((c) => `<span>${c}</span>`).join("")}</span>
         </div>
+        ${this._telHtml(clip)}
         <div class="meta"><span class="time">${esc(time)}${this._multi() ? `<span class="car">${esc(this._carName(clip.entry_id))}</span>` : ""}</span><span class="size">${fmtSize(clip.size)}</span></div>
       </button>`;
+  }
+
+  // Small "45 km/h · 0.6 g" line on a card when the clip has telemetry.
+  _telHtml(clip) {
+    const t = clip.telemetry;
+    if (!t) return "";
+    const bits = [];
+    if (t.max_kmh != null) bits.push(`${Math.round(t.max_kmh)} km/h`);
+    if (t.peak_g != null && t.peak_g >= 0.3) bits.push(`<span class="${t.peak_g >= 0.8 ? "hot" : ""}">${t.peak_g.toFixed(1)} g</span>`);
+    return bits.length ? `<div class="tel">${bits.join(" · ")}</div>` : "";
   }
 
   _playerHtml(clips) {
@@ -240,11 +263,19 @@ class ThinkwareDashcamPanel extends HTMLElement {
             <div class="spacer"></div>
             <button class="icon" id="close" aria-label="Close">✕</button>
           </div>
-          <div class="video-wrap">
-            <video id="video" controls playsinline autoplay muted></video>
-            <div class="vmsg" id="vmsg" hidden></div>
-            <button class="nav prev" id="prev" aria-label="Newer clip" ${index === 0 ? "disabled" : ""}>‹</button>
-            <button class="nav next" id="next" aria-label="Older clip" ${index >= clips.length - 1 ? "disabled" : ""}>›</button>
+          <div class="pbody">
+            <div class="video-wrap">
+              <video id="video" controls playsinline autoplay muted></video>
+              <div class="vmsg" id="vmsg" hidden></div>
+              <button class="nav prev" id="prev" aria-label="Newer clip" ${index === 0 ? "disabled" : ""}>‹</button>
+              <button class="nav next" id="next" aria-label="Older clip" ${index >= clips.length - 1 ? "disabled" : ""}>›</button>
+            </div>
+            <div class="side" id="side" hidden>
+              <div class="map" id="map"></div>
+              <div class="stats" id="stats"></div>
+              <svg class="graph" id="graph" viewBox="0 0 1000 120" preserveAspectRatio="none" role="img" aria-label="Speed and G-force"></svg>
+              <div class="legend"><span class="lg-speed">Speed</span><span class="lg-g">G-force</span><span class="hint">Click the graph to jump</span></div>
+            </div>
           </div>
           <div class="dfoot">
             <div class="tabs">
@@ -347,7 +378,127 @@ class ThinkwareDashcamPanel extends HTMLElement {
   }
   _close() {
     this._player = null;
+    cancelAnimationFrame(this._raf);
     this._render();
+  }
+
+  // Telemetry: map + speed/G graph, kept in step with the video ---------------------
+  async _loadTelemetry(clip, info, video) {
+    cancelAnimationFrame(this._raf);
+    let tel;
+    try {
+      tel = await this._hass.callWS({ type: "thinkware_dashcam/telemetry", entry_id: clip.entry_id, name: info.name });
+    } catch (_) {
+      return; // older clip or no telemetry: just the video
+    }
+    const root = this.shadowRoot;
+    const side = root.getElementById("side");
+    if (!side || (!tel.gps.length && !tel.g.length)) return;
+    side.hidden = false;
+    const dur = Math.max(tel.g.length * tel.dt, tel.gps.length ? tel.gps[tel.gps.length - 1][0] + 1 : 0, 1);
+
+    // Stats line
+    const sm = tel.summary || {};
+    const fmtT = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    const bits = [];
+    if (sm.max_kmh != null) bits.push(`Top <b>${Math.round(sm.max_kmh)} km/h</b>`);
+    if (sm.distance_m) bits.push(`<b>${sm.distance_m >= 1000 ? (sm.distance_m / 1000).toFixed(1) + " km" : sm.distance_m + " m"}</b>`);
+    if (sm.peak_g != null) bits.push(`Peak <b class="${sm.peak_g >= 0.8 ? "hot" : ""}">${sm.peak_g.toFixed(2)} g</b> at ${fmtT(sm.peak_t || 0)}`);
+    if (!tel.gps.length) bits.push("No GPS fix");
+    root.getElementById("stats").innerHTML = bits.join(" · ");
+
+    // Graph: speed (km/h) and gravity-free acceleration (g) over the clip
+    const svg = root.getElementById("graph");
+    const X = (t) => (t / dur) * 1000;
+    const maxKmh = Math.max(30, ...tel.gps.map((p) => p[3]));
+    const maxG = Math.max(0.5, ...tel.dyn);
+    const speedPts = tel.gps.map((p) => `${X(p[0]).toFixed(1)},${(112 - (p[3] / maxKmh) * 104).toFixed(1)}`).join(" ");
+    const gPts = tel.dyn.map((v, i) => `${X(i * tel.dt).toFixed(1)},${(112 - (v / maxG) * 104).toFixed(1)}`).join(" ");
+    const peakX = sm.peak_t != null ? X(sm.peak_t) : null;
+    svg.innerHTML = `
+      <line x1="0" y1="112" x2="1000" y2="112" class="axis"/>
+      ${peakX != null ? `<line x1="${peakX}" y1="0" x2="${peakX}" y2="120" class="peak"/>` : ""}
+      <polyline points="${gPts}" class="g"/>
+      ${speedPts ? `<polyline points="${speedPts}" class="speed"/>` : ""}
+      <line id="cursor" x1="0" y1="0" x2="0" y2="120" class="cursor"/>`;
+    svg.onclick = (e) => {
+      const r = svg.getBoundingClientRect();
+      video.currentTime = ((e.clientX - r.left) / r.width) * dur;
+    };
+
+    // Map (HA's own map component; plain route outline if unavailable)
+    const map = await this._makeMap(root.getElementById("map"), tel.gps);
+
+    // Follow the video: cursor on the graph, marker on the map
+    const cursor = root.getElementById("cursor");
+    const tick = () => {
+      if (!this._player || !video.isConnected) return;
+      const t = video.currentTime || 0;
+      cursor.setAttribute("x1", X(t));
+      cursor.setAttribute("x2", X(t));
+      if (map && tel.gps.length) map.move(this._posAt(tel.gps, t));
+      this._raf = requestAnimationFrame(tick);
+    };
+    this._raf = requestAnimationFrame(tick);
+  }
+
+  // Position at video time t, interpolated between the 1-per-second GPS fixes.
+  _posAt(gps, t) {
+    if (t <= gps[0][0]) return [gps[0][1], gps[0][2]];
+    for (let i = 1; i < gps.length; i++) {
+      if (t <= gps[i][0]) {
+        const a = gps[i - 1], b = gps[i];
+        const f = (t - a[0]) / (b[0] - a[0] || 1);
+        return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+      }
+    }
+    const last = gps[gps.length - 1];
+    return [last[1], last[2]];
+  }
+
+  async _makeMap(host, gps) {
+    if (!host || !gps.length) {
+      if (host) host.hidden = true;
+      return null;
+    }
+    const points = gps.map((p) => [p[1], p[2]]);
+    try {
+      // Loading the Map card's code defines <ha-map> (Leaflet + HA's tiles).
+      if (!customElements.get("ha-map") && window.loadCardHelpers) {
+        const helpers = await window.loadCardHelpers();
+        helpers.createCardElement({ type: "map", entities: [] });
+      }
+      await Promise.race([
+        customElements.whenDefined("ha-map"),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 5000)),
+      ]);
+      const el = document.createElement("ha-map");
+      el.hass = this._hass;
+      el.autoFit = true;
+      el.paths = [{ points: points.map((pt, i) => ({ point: pt, timestamp: new Date(Date.now() + i * 1000) })), color: "#38bdf8" }];
+      host.appendChild(el);
+      // ha-map creates its Leaflet map asynchronously.
+      for (let i = 0; i < 50 && !(el.leafletMap && el.Leaflet); i++) await new Promise((r) => setTimeout(r, 100));
+      if (!el.leafletMap) throw new Error("no leaflet");
+      const L = el.Leaflet;
+      el.leafletMap.fitBounds(L.latLngBounds(points), { padding: [24, 24], maxZoom: 17 });
+      const marker = L.circleMarker(points[0], { radius: 7, color: "#fff", weight: 2, fillColor: "#ef4444", fillOpacity: 1 }).addTo(el.leafletMap);
+      return { move: (pt) => marker.setLatLng(pt) };
+    } catch (_) {
+      return this._svgMap(host, points);
+    }
+  }
+
+  // Fallback: the route as a line on a plain background (no map tiles).
+  _svgMap(host, points) {
+    const lats = points.map((p) => p[0]), lons = points.map((p) => p[1]);
+    const [minLa, maxLa, minLo, maxLo] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
+    const k = Math.cos(((minLa + maxLa) / 2) * (Math.PI / 180)); // shrink longitude
+    const w = Math.max((maxLo - minLo) * k, 1e-5), h = Math.max(maxLa - minLa, 1e-5), span = Math.max(w, h);
+    const P = (p) => [10 + (((p[1] - minLo) * k) / span) * 280, 10 + ((maxLa - p[0]) / span) * 180];
+    host.innerHTML = `<svg viewBox="0 0 300 200" class="route"><polyline points="${points.map((p) => P(p).join(",")).join(" ")}"/><circle id="dot" r="6"/></svg>`;
+    const dot = host.querySelector("#dot");
+    return { move: (pt) => { const [x, y] = P(pt); dot.setAttribute("cx", x); dot.setAttribute("cy", y); } };
   }
 
   // Ask HA for a signed URL of the clip, then play it.
@@ -380,6 +531,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
           "This browser can't play this clip's format (often H.265/HEVC). Use Download, or open it in Safari or VLC.";
       });
       video.src = url;
+      this._loadTelemetry(clip, info, video);
     } catch (err) {
       msg.hidden = false;
       msg.textContent = `Could not open the clip: ${err.message || err}`;
@@ -399,6 +551,8 @@ const STYLE = `
          background:var(--card-background-color); color:var(--primary-text-color); cursor:pointer; text-decoration:none; }
   .toolbar .btn { background:rgba(255,255,255,.15); color:inherit; border-color:rgba(255,255,255,.3); }
   .btn:disabled { opacity:.5; cursor:default; }
+  .bar { display:inline-block; width:60px; height:4px; border-radius:2px; background:rgba(255,255,255,.2); overflow:hidden; }
+  .bar span { display:block; height:100%; background:#38bdf8; }
   .status { display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:4px 10px; border-radius:14px; background:rgba(0,0,0,.18); }
   .status .dot, .chip .dot { width:8px; height:8px; border-radius:50%; background:currentColor; display:inline-block; }
   .s-idle .dot { background:#22c55e; } .s-syncing .dot { background:#38bdf8; animation:pulse 1s infinite; }
@@ -437,8 +591,8 @@ const STYLE = `
   .more { text-align:center; margin:24px 0; }
   .empty { text-align:center; color:var(--secondary-text-color); padding:80px 16px; }
   .empty .sub { font-size:13px; }
-  .overlay { position:fixed; inset:0; z-index:10; background:rgba(0,0,0,.75); display:flex; align-items:center; justify-content:center; padding:16px; }
-  .dialog { width:min(1100px, 100%); background:var(--card-background-color); border-radius:12px; overflow:hidden; }
+  .overlay { position:fixed; inset:0; z-index:10; background:rgba(0,0,0,.75); display:flex; align-items:center; justify-content:center; padding:16px; overflow:auto; }
+  .dialog { width:min(1400px, 100%); max-height:calc(100vh - 32px); overflow:auto; background:var(--card-background-color); border-radius:12px; overflow:hidden; }
   .dhead, .dfoot { display:flex; align-items:center; gap:10px; padding:10px 14px; }
   .dtitle { font-size:15px; }
   .icon { font-size:18px; background:none; border:none; color:var(--primary-text-color); cursor:pointer; padding:4px 8px; }
@@ -450,15 +604,41 @@ const STYLE = `
          background:rgba(0,0,0,.35); color:#fff; cursor:pointer; }
   .nav:disabled { opacity:.2; cursor:default; }
   .prev { left:8px; } .next { right:8px; }
+  .pbody { display:grid; grid-template-columns:minmax(0, 1fr); }
+  .pbody:has(.side:not([hidden])) { grid-template-columns:minmax(0, 1.6fr) minmax(260px, 1fr); }
+  .side { display:flex; flex-direction:column; gap:8px; padding:10px; border-left:1px solid var(--divider-color); min-width:0; }
+  .side[hidden] { display:none; }
+  .map { height:220px; border-radius:8px; overflow:hidden; background:#0f172a; }
+  .map ha-map { display:block; height:100%; }
+  .route { width:100%; height:100%; }
+  .route polyline { fill:none; stroke:#38bdf8; stroke-width:3; stroke-linejoin:round; }
+  .route circle { fill:#ef4444; stroke:#fff; stroke-width:2; }
+  .stats { font-size:13px; color:var(--secondary-text-color); }
+  .stats b { color:var(--primary-text-color); font-weight:600; }
+  .hot { color:#ef4444 !important; font-weight:600; }
+  .graph { width:100%; height:110px; cursor:pointer; background:rgba(127,127,127,.06); border-radius:6px; }
+  .graph polyline { fill:none; stroke-width:2; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
+  .graph .speed { stroke:#38bdf8; } .graph .g { stroke:#f97316; }
+  .graph .axis { stroke:var(--divider-color); vector-effect:non-scaling-stroke; }
+  .graph .peak { stroke:#ef4444; stroke-dasharray:4 4; vector-effect:non-scaling-stroke; opacity:.7; }
+  .graph .cursor { stroke:var(--primary-text-color); stroke-width:1.5; vector-effect:non-scaling-stroke; }
+  .legend { display:flex; gap:12px; font-size:11px; color:var(--secondary-text-color); }
+  .legend span::before { content:""; display:inline-block; width:10px; height:3px; margin-right:5px; vertical-align:middle; border-radius:2px; }
+  .lg-speed::before { background:#38bdf8; } .lg-g::before { background:#f97316; } .hint { margin-left:auto; } .hint::before { display:none !important; }
+  .tel { padding:6px 10px 0; font-size:12px; color:var(--secondary-text-color); }
   .tabs { display:flex; gap:6px; }
   .tab { font:inherit; font-size:13px; padding:6px 14px; border-radius:16px; border:1px solid var(--divider-color); background:transparent;
          color:var(--primary-text-color); cursor:pointer; }
   .tab.on { background:var(--primary-color); border-color:var(--primary-color); color:var(--text-primary-color, #fff); }
   .fname { font-size:12px; color:var(--secondary-text-color); }
+  @media (max-width:900px) {
+    .pbody:has(.side:not([hidden])) { grid-template-columns:minmax(0, 1fr); }
+    .side { border-left:none; border-top:1px solid var(--divider-color); }
+  }
   @media (max-width:600px) {
     .grid { grid-template-columns:repeat(2, 1fr); gap:8px; }
     .fname { display:none; }
-    .toolbar .status { display:none; }
+    .toolbar .status .bar { display:none; }
   }
 `;
 

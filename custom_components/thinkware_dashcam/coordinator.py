@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -61,6 +62,12 @@ class SyncState:
     downloaded_session: int = 0            # files fetched since HA started
     last_error: str | None = None
     on_camera: dict[str, int] = field(default_factory=dict)  # counts by category
+    # Progress of the current sync run (for the % / time-left sensors).
+    run_total: int = 0                     # files to fetch in this run
+    run_done: int = 0                      # files finished in this run
+    progress: float | None = None          # overall % of this run
+    speed: float | None = None             # MB/s averaged over this run
+    eta: datetime | None = None            # estimated finish time
 
 
 def category_for(cam_file: CamFile) -> str | None:
@@ -175,6 +182,20 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
             if device:
                 dev_reg.async_update_device(device.id, model=model)
 
+    def _update_run_stats(self, run: "_RunMeter") -> None:
+        """Overall %, speed and finish-time estimate for this run."""
+        state = self.state
+        if not state.run_total:
+            return
+        state.progress = round(
+            100 * (state.run_done + run.current_fraction) / state.run_total, 1
+        )
+        speed = run.bytes_per_second
+        state.speed = round(speed / 1e6, 2) if speed else None
+        remaining = run.remaining_bytes(state.pending)
+        if speed and remaining is not None:
+            state.eta = dt_util.utcnow() + timedelta(seconds=remaining / speed)
+
     def _push(self) -> None:
         """Send the current state to entities."""
         self.async_set_updated_data(self.state)
@@ -235,6 +256,10 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                     )
                 )
                 state.pending = len(todo)
+                state.run_total, state.run_done = len(todo), 0
+                state.progress = 0.0 if todo else None
+                state.speed = state.eta = None
+                run = _RunMeter()
                 self._push()
                 _LOGGER.info("Thinkware sync: %d new file(s) to download", len(todo))
 
@@ -245,15 +270,20 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
 
                     def progress(done: int, total: int) -> None:
                         pct = int(done * 100 / total) if total else 100
+                        run.update(done, total)
                         # Only push on whole-10% steps to avoid state spam.
                         if pct // 10 != state.current_progress // 10:
                             state.current_progress = pct
+                            self._update_run_stats(run)
                             self._push()
 
                     size = await client.download(
                         cam_file, dest, self.hass.async_add_executor_job, progress
                     )
                     state.pending -= 1
+                    state.run_done += 1
+                    run.file_done(size)
+                    self._update_run_stats(run)
                     state.downloaded_session += 1
                     state.last_download = dt_util.utcnow()
                     state.last_file = dest
@@ -276,6 +306,8 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
 
             state.status = STATUS_IDLE
             state.last_sync_finished = dt_util.utcnow()
+            state.progress = 100.0 if state.run_total else None
+            state.eta = None
         except asyncio.CancelledError:
             state.status = STATUS_IDLE
             raise
@@ -289,3 +321,47 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
             state.current_file = None
             state.current_progress = 0
             self._push()
+
+
+class _RunMeter:
+    """Bytes and timing of one sync run, for speed and time-left estimates.
+
+    File sizes are only known once each download starts, so the remaining
+    bytes are estimated from the average size of files seen so far.
+    """
+
+    def __init__(self) -> None:
+        self.started = time.monotonic()
+        self.done_bytes = 0          # completed files
+        self.cur_done = 0            # bytes of the file in progress
+        self.cur_total = 0
+        self.sizes: list[int] = []   # sizes of files seen (done or current)
+
+    def update(self, done: int, total: int) -> None:
+        self.cur_done, self.cur_total = done, total
+
+    def file_done(self, size: int) -> None:
+        self.done_bytes += size
+        self.sizes.append(size)
+        self.cur_done = self.cur_total = 0
+
+    @property
+    def current_fraction(self) -> float:
+        return self.cur_done / self.cur_total if self.cur_total else 0.0
+
+    @property
+    def bytes_per_second(self) -> float | None:
+        elapsed = time.monotonic() - self.started
+        moved = self.done_bytes + self.cur_done
+        return moved / elapsed if elapsed > 5 and moved else None
+
+    def remaining_bytes(self, pending: int) -> float | None:
+        """Rest of the current file + average size x files still queued."""
+        known = self.sizes + ([self.cur_total] if self.cur_total else [])
+        if not known:
+            return None
+        avg = sum(known) / len(known)
+        in_progress = self.cur_total - self.cur_done
+        queued = pending - (1 if self.cur_total else 0)
+        return in_progress + max(queued, 0) * avg
+

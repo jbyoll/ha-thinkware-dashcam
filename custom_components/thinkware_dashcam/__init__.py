@@ -12,7 +12,13 @@ from .const import DOMAIN
 from .coordinator import ThinkwareCoordinator
 from .panel import async_register_panel, async_remove_panel, async_setup_api
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.EVENT, Platform.SENSOR]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.DEVICE_TRACKER,
+    Platform.EVENT,
+    Platform.SENSOR,
+]
 
 # Set up from the UI only (no YAML).
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -36,6 +42,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) ->
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_register_panel(hass)
+    # Index clips in the background: backfills thumbnails/telemetry and
+    # sets the car's last GPS position.
+    entry.async_create_background_task(
+        hass, coordinator.library.async_clips(force=True), "thinkware_dashcam index"
+    )
     # Options changes (folder, categories...) take effect via a reload.
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True

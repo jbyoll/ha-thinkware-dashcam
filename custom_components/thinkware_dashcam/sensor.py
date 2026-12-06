@@ -11,6 +11,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
+from homeassistant.const import PERCENTAGE, UnitOfDataRate
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -52,6 +53,25 @@ SENSORS: tuple[ThinkwareSensorDescription, ...] = (
         key="pending",
         native_unit_of_measurement="files",
         value=lambda s: s.pending,
+    ),
+    ThinkwareSensorDescription(
+        key="sync_progress",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        value=lambda s: s.progress,
+        attrs=lambda s: {"files_done": s.run_done, "files_total": s.run_total},
+    ),
+    ThinkwareSensorDescription(
+        key="sync_eta",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda s: s.eta,
+    ),
+    ThinkwareSensorDescription(
+        key="download_speed",
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.MEGABYTES_PER_SECOND,
+        suggested_display_precision=1,
+        value=lambda s: s.speed,
     ),
     ThinkwareSensorDescription(
         key="last_download",

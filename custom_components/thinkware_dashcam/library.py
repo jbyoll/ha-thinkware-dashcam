@@ -3,7 +3,8 @@
 * ``Library.async_clips()`` scans ``media_dir`` and groups Front/Rear files of
   the same moment into one "clip" for the Dash Cam panel.
 * Thumbnails are JPEGs made with ffmpeg in ``<media_dir>/.thumbs/``. The dot
-  folder keeps them out of HA's Media browser.
+  folder keeps them out of HA's Media browser. The clip's GPS + G-sensor
+  telemetry is saved next to it as ``<clip>.json`` (see telemetry.py).
 * The ledger remembers every file ever downloaded, so a clip you delete from
   the NAS is not downloaded again while it is still on the camera.
 """
@@ -11,10 +12,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
 import shutil
+import struct
 import time
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +27,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import CATEGORIES, DOMAIN
+from .telemetry import TELEMETRY_VERSION, TelemetryError, extract
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +84,11 @@ class Library:
         self._thumb_queue: asyncio.Queue[str] = asyncio.Queue()
         self._thumb_task: asyncio.Task | None = None
         self._ffmpeg = shutil.which("ffmpeg")
+        # Telemetry summaries by filename (clips never change once saved).
+        self._summaries: dict[str, dict[str, Any] | None] = {}
+        # Newest GPS position seen, for the car's device tracker.
+        self.latest_fix: dict[str, Any] | None = None
+        self.on_new_fix: list = []  # callbacks, called with no arguments
 
     # --- ledger ----------------------------------------------------------------
     async def async_load(self) -> None:
@@ -121,6 +130,7 @@ class Library:
                 except (OSError, ValueError):
                     continue
                 thumb = os.path.join(self.thumb_dir, _thumb_name(name))
+                meta = os.path.join(self.thumb_dir, _meta_name(name))
                 files.append(
                     {
                         "name": name,
@@ -131,6 +141,11 @@ class Library:
                         "recorded": recorded,
                         "size": size,
                         "has_thumb": os.path.exists(thumb),
+                        "summary": (
+                            self._summaries[name]
+                            if name in self._summaries
+                            else _read_summary(meta)
+                        ),
                     }
                 )
         return files
@@ -166,12 +181,43 @@ class Library:
                 "media_content_id": media_content_id(self.hass, f["path"]),
                 "has_thumb": f["has_thumb"],
             }
-            if not f["has_thumb"]:
-                self.queue_thumb(f["path"])  # backfill (e.g. clips from v0.1)
+            summary = f["summary"]
+            self._summaries[f["name"]] = summary
+            if summary and (summary.get("has_gps") or not clip.get("telemetry")):
+                clip["telemetry"] = {**summary, "source": f["name"]}
+            if not f["has_thumb"] or summary is None:
+                self.queue_thumb(f["path"])  # backfill thumbnail / telemetry
 
         self._cache = sorted(clips.values(), key=lambda c: c["recorded"], reverse=True)
         self._cache_time = time.monotonic()
+        # Newest clip with a GPS fix -> where the car was last seen.
+        for clip in self._cache:
+            tel = clip.get("telemetry")
+            if tel and tel.get("has_gps"):
+                self._set_fix(clip["recorded"], tel)
+                break
         return self._cache
+
+    def _set_fix(self, recorded: str, summary: dict[str, Any]) -> None:
+        """Remember the newest GPS position and tell the device tracker."""
+        if self.latest_fix and self.latest_fix["recorded"] >= recorded:
+            return
+        lat, lon = summary["end"]
+        self.latest_fix = {
+            "recorded": recorded,
+            "latitude": lat,
+            "longitude": lon,
+            "utc": summary.get("utc_start"),
+        }
+        for callback in self.on_new_fix:
+            callback()
+
+    async def async_telemetry(self, name: str) -> dict[str, Any] | None:
+        """Full telemetry (GPS track + G samples) of one file, or None."""
+        if not re.fullmatch(r"[A-Za-z0-9_]+\.(?i:mp4|mov|avi)", name):
+            return None
+        path = os.path.join(self.thumb_dir, _meta_name(name))
+        return await self.hass.async_add_executor_job(_read_json, path)
 
     def thumb_path(self, name: str) -> str | None:
         """Absolute path of a thumbnail if it exists (name is validated)."""
@@ -182,9 +228,7 @@ class Library:
 
     # --- thumbnails ------------------------------------------------------------
     def queue_thumb(self, video_path: str) -> None:
-        """Ask for a thumbnail; one ffmpeg runs at a time in the background."""
-        if not self._ffmpeg:
-            return
+        """Ask for a thumbnail + telemetry; handled one file at a time."""
         self._thumb_queue.put_nowait(video_path)
         if self._thumb_task is None or self._thumb_task.done():
             self._thumb_task = self.hass.async_create_background_task(
@@ -198,11 +242,35 @@ class Library:
             if src in seen:
                 continue
             seen.add(src)
-            out = os.path.join(self.thumb_dir, _thumb_name(os.path.basename(src)))
-            if await self.hass.async_add_executor_job(os.path.exists, out):
-                continue
-            await self._make_thumb(src, out)
-        self._cache = None  # pick up has_thumb on the next listing
+            name = os.path.basename(src)
+            meta = os.path.join(self.thumb_dir, _meta_name(name))
+            if not await self.hass.async_add_executor_job(os.path.exists, meta):
+                summary = await self.hass.async_add_executor_job(self._make_meta, src, meta)
+                self._summaries[name] = summary
+                if summary and summary.get("has_gps"):
+                    m = _NAME_RE.match(name)
+                    if m:
+                        recorded = datetime.strptime(m["date"] + m["time"], "%Y%m%d%H%M%S")
+                        self._set_fix(recorded.isoformat(), summary)
+            out = os.path.join(self.thumb_dir, _thumb_name(name))
+            if self._ffmpeg and not await self.hass.async_add_executor_job(os.path.exists, out):
+                await self._make_thumb(src, out)
+        self._cache = None  # pick up thumbs/telemetry on the next listing
+
+    def _make_meta(self, src: str, out: str) -> dict[str, Any]:
+        """Extract telemetry to JSON (executor). Returns its summary."""
+        os.makedirs(self.thumb_dir, exist_ok=True)
+        try:
+            data = extract(src)
+        except (TelemetryError, OSError, ValueError, struct.error) as exc:
+            _LOGGER.debug("No telemetry in %s: %s", src, exc)
+            # Remember "nothing here" so it isn't retried on every scan.
+            data = {"v": TELEMETRY_VERSION, "dt": 0.1, "g": [], "gps": [], "summary": {"has_gps": False}}
+        tmp = out + ".part"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, separators=(",", ":"))
+        os.replace(tmp, out)
+        return data["summary"]
 
     async def _make_thumb(self, src: str, out: str) -> None:
         """One JPEG frame, 2 s in (past the black first frame), 480 px wide."""
@@ -240,6 +308,25 @@ class Library:
         await self._ledger_store.async_save(self.ledger)
         if self._thumb_task and not self._thumb_task.done():
             self._thumb_task.cancel()
+
+
+def _meta_name(video_name: str) -> str:
+    """EVT_..._F.MP4 -> EVT_..._F.json (telemetry, next to the thumbnail)."""
+    return Path(video_name).stem + ".json"
+
+
+def _read_json(path: str) -> dict[str, Any] | None:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _read_summary(path: str) -> dict[str, Any] | None:
+    """Summary part of a telemetry file; None if not extracted yet."""
+    data = _read_json(path)
+    return data.get("summary") if isinstance(data, dict) else None
 
 
 def _thumb_name(video_name: str) -> str:
