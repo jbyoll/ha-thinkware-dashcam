@@ -274,7 +274,9 @@ class ThinkwareClient:
         async def sink(chunk: bytes) -> None:
             chunks.append(chunk)
 
-        await self._get_file(cam_path, sink)
+        local, cam_md5 = await self._get_file(cam_path, sink)
+        if cam_md5 and cam_md5 != local:
+            raise ThinkwareError(f"md5 mismatch for {cam_path}")
         return b"".join(chunks)
 
     # --- downloads -----------------------------------------------------------
@@ -283,13 +285,19 @@ class ThinkwareClient:
         cam_path: str,
         sink: Callable[[bytes], "asyncio.Future | None"],
         progress: Callable[[int, int], None] | None = None,
-    ) -> str:
-        """Stream ``cam_path`` into ``sink``; return its verified md5 hex."""
+        offset: int = 0,
+    ) -> tuple[str, str | None]:
+        """Stream ``cam_path`` (from ``offset``) into ``sink``.
+
+        Returns (md5 of the bytes received, md5 the camera reported or None).
+        The caller decides whether they match: after a resume the camera's
+        md5 may cover the whole file rather than just this part.
+        """
         assert self._data_r is not None
         reply = await self._command(
-            {"msg_id": MSG_GET_FILE, "param": cam_path, "offset": 0, "fetch_size": 0}
+            {"msg_id": MSG_GET_FILE, "param": cam_path, "offset": offset, "fetch_size": 0}
         )
-        size = int(reply.get("size", 0))
+        size = int(reply.get("size", 0))  # bytes the camera will send now
         md5 = hashlib.md5()  # noqa: S324 - integrity check only, cam uses md5
         received = 0
         try:
@@ -323,10 +331,7 @@ class ThinkwareClient:
         for item in done.get("param") or []:
             if isinstance(item, dict) and "md5sum" in item:
                 cam_md5 = item["md5sum"]
-        local = md5.hexdigest()
-        if cam_md5 and cam_md5.lower() != local:
-            raise ThinkwareError(f"md5 mismatch for {cam_path}: {local} != {cam_md5}")
-        return local
+        return md5.hexdigest(), (cam_md5.lower() if cam_md5 else None)
 
     async def download(
         self,
@@ -340,22 +345,65 @@ class ThinkwareClient:
         ``executor`` runs blocking file I/O off the event loop (HA's
         ``hass.async_add_executor_job``). The file is written as ``dest.part``
         and only renamed into place once the md5 has been verified.
+
+        Resume: the car often drives off mid-download. The ``.part`` file is
+        kept, and next time the download asks the camera to start at its
+        size. If the camera ignores the offset (the data starts with the MP4
+        header again) the part is restarted from scratch instead.
         """
         part = dest + ".part"
         await executor(os.makedirs, os.path.dirname(dest), 0o755, True)
-        handle = await executor(open, part, "wb")
-        try:
-            async def sink(chunk: bytes) -> None:
-                await executor(handle.write, chunk)
+        offset = await executor(_size_or_zero, part)
+        handle = await executor(open, part, "ab" if offset else "wb")
+        state = {"first": True, "offset": offset}
 
-            await self._get_file(cam_file.cam_path, sink, progress)
+        async def sink(chunk: bytes) -> None:
+            if state["first"]:
+                state["first"] = False
+                # MP4s start with "....ftyp": the camera sent the whole file.
+                if state["offset"] and chunk[4:8] == b"ftyp":
+                    _LOGGER.debug("Camera ignored resume offset for %s", cam_file.name)
+                    await executor(handle.seek, 0)
+                    await executor(handle.truncate, 0)
+                    state["offset"] = 0
+            await executor(handle.write, chunk)
+
+        def report(done: int, total: int) -> None:
+            if progress:
+                progress(state["offset"] + done, state["offset"] + total)
+
+        try:
+            local, cam_md5 = await self._get_file(cam_file.cam_path, sink, report, offset)
             await executor(handle.close)
-            await executor(os.replace, part, dest)
         except BaseException:
+            # Keep what we have; the next sync resumes from here.
             await executor(handle.close)
-            await executor(_remove_quietly, part)
             raise
+
+        ok = cam_md5 is None or cam_md5 == local
+        if not ok and state["offset"]:
+            # After a resume the camera's md5 may be of the whole file.
+            ok = cam_md5 == await executor(_md5_file, part)
+        if not ok:
+            await executor(_remove_quietly, part)  # corrupt: start over next time
+            raise ThinkwareError(f"md5 mismatch for {cam_file.name}")
+        await executor(os.replace, part, dest)
         return await executor(os.path.getsize, dest)
+
+
+def _size_or_zero(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _md5_file(path: str) -> str:
+    digest = hashlib.md5()  # noqa: S324 - integrity check only, cam uses md5
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _remove_quietly(path: str) -> None:

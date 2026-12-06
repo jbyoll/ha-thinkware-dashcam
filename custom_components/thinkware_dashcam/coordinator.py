@@ -169,7 +169,9 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         self.hass.config_entries.async_update_entry(entry, **updates)
         if model:
             dev_reg = dr.async_get(self.hass)
-            device = dev_reg.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+            device = dev_reg.async_get_device_by_identifier(
+                (DOMAIN, entry.entry_id), entry.entry_id
+            )
             if device:
                 dev_reg.async_update_device(device.id, model=model)
 
