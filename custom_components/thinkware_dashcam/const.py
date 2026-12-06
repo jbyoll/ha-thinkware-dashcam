@@ -39,3 +39,13 @@ DEFAULT_CHANNELS = ["F", "R"]
 
 # Fired on the HA event bus after each verified download (for automations).
 EVENT_FILE_DOWNLOADED = f"{DOMAIN}_file_downloaded"
+
+# Dispatcher signal (per entry) that drives the "new clip" event entity.
+SIGNAL_NEW_CLIP = f"{DOMAIN}_new_clip_{{}}"
+
+# --- Dash Cam panel (sidebar catalogue) --------------------------------------
+PANEL_URL = "dashcam"                         # /dashcam in the frontend
+PANEL_COMPONENT = "thinkware-dashcam-panel"   # custom element name
+PANEL_TITLE = "Dash Cam"
+PANEL_ICON = "mdi:camcorder"
+STATIC_URL = f"/{DOMAIN}_static"              # serves frontend/*.js

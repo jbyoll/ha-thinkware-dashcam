@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -27,7 +28,9 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     EVENT_FILE_DOWNLOADED,
+    SIGNAL_NEW_CLIP,
 )
+from .library import Library, media_content_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,6 +88,8 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         )
         self.state = SyncState()
         self._sync_task: asyncio.Task | None = None
+        # Catalogue, thumbnails and the "already downloaded" ledger.
+        self.library = Library(hass, entry.entry_id, self.media_dir)
 
     # --- polling -------------------------------------------------------------
     async def _async_update_data(self) -> SyncState:
@@ -123,6 +128,7 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                 await self._sync_task
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
+        await self.library.async_shutdown()
         await super().async_shutdown()
 
     # --- sync ----------------------------------------------------------------
@@ -168,10 +174,13 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                         wanted.append((cam_file, cat))
                 state.on_camera = counts
 
-                # Skip anything already on the NAS (filename is unique per clip).
+                # Skip anything downloaded before (ledger, so clips you delete
+                # from the NAS stay deleted) or already on the NAS.
                 def missing() -> list[tuple[CamFile, str, str]]:
                     out = []
                     for cam_file, cat in wanted:
+                        if self.library.was_downloaded(cam_file.name):
+                            continue
                         dest = self._dest_path(cam_file, cat)
                         if not os.path.exists(dest):
                             out.append((cam_file, cat, dest))
@@ -210,17 +219,20 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                     state.downloaded_session += 1
                     state.last_download = dt_util.utcnow()
                     state.last_file = dest
-                    self.hass.bus.async_fire(
-                        EVENT_FILE_DOWNLOADED,
-                        {
-                            "path": dest,
-                            "name": cam_file.name,
-                            "category": cat,
-                            "channel": cam_file.channel,
-                            "recorded": cam_file.recorded.isoformat(),
-                            "size": size,
-                            "media_content_id": self._media_content_id(dest),
-                        },
+                    self.library.record_download(cam_file.name, dest, size)
+                    details = {
+                        "path": dest,
+                        "name": cam_file.name,
+                        "category": cat,
+                        "channel": cam_file.channel,
+                        "recorded": cam_file.recorded.isoformat(),
+                        "size": size,
+                        "media_content_id": media_content_id(self.hass, dest),
+                    }
+                    # Bus event for automations + the event entity (logbook).
+                    self.hass.bus.async_fire(EVENT_FILE_DOWNLOADED, details)
+                    async_dispatcher_send(
+                        self.hass, SIGNAL_NEW_CLIP.format(self.entry.entry_id), details
                     )
                     self._push()
 
@@ -239,10 +251,3 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
             state.current_file = None
             state.current_progress = 0
             self._push()
-
-    @staticmethod
-    def _media_content_id(path: str) -> str | None:
-        """media-source id for files under /media (the default media dir)."""
-        if path.startswith("/media/"):
-            return "media-source://media_source/local/" + path[len("/media/"):]
-        return None

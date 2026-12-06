@@ -52,10 +52,14 @@
   },
   "entity": {
     "binary_sensor": {
-      "online": { "name": "Online" }
+      "online": {
+        "name": "Online"
+      }
     },
     "button": {
-      "sync_now": { "name": "Sync now" }
+      "sync_now": {
+        "name": "Sync now"
+      }
     },
     "sensor": {
       "sync_status": {
@@ -67,8 +71,29 @@
           "error": "Error"
         }
       },
-      "pending": { "name": "Files pending" },
-      "last_download": { "name": "Last download" }
+      "pending": {
+        "name": "Files pending"
+      },
+      "last_download": {
+        "name": "Last download"
+      }
+    },
+    "event": {
+      "new_clip": {
+        "name": "New clip",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "event": "Event",
+              "sos": "SOS",
+              "manual": "Manual",
+              "parking": "Parking event",
+              "motion": "Parking motion",
+              "continuous": "Continuous"
+            }
+          }
+        }
+      }
     }
   }
 }

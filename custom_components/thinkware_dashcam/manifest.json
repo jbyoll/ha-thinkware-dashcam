@@ -1,13 +1,20 @@
 {
   "domain": "thinkware_dashcam",
   "name": "Thinkware Dash Cam Sync",
-  "codeowners": ["@jbyoll"],
+  "codeowners": [
+    "@jbyoll"
+  ],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/jbyoll/ha-thinkware-dashcam",
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/jbyoll/ha-thinkware-dashcam/issues",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

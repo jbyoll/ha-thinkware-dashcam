@@ -1,36 +1,58 @@
-"""Thinkware Dash Cam: auto-download recordings when the car is home."""
+"""Thinkware Dash Cam Sync: auto-download recordings when the car is home."""
 
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
+from .const import DOMAIN
 from .coordinator import ThinkwareCoordinator
+from .panel import async_register_panel, async_remove_panel, async_setup_api
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.EVENT, Platform.SENSOR]
+
+# Set up from the UI only (no YAML).
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type ThinkwareConfigEntry = ConfigEntry[ThinkwareCoordinator]
 
 
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Domain-wide: panel files, thumbnail view and WebSocket API."""
+    await async_setup_api(hass)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) -> bool:
-    """Create the coordinator and the entity platforms."""
+    """Create the coordinator, the entity platforms and the sidebar panel."""
     coordinator = ThinkwareCoordinator(hass, entry)
+    await coordinator.library.async_load()  # "already downloaded" ledger
     # Don't fail setup when the car is away: the first refresh just reports
     # "offline" and polling keeps going.
     await coordinator.async_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await async_register_panel(hass)
     # Options changes (folder, categories...) take effect via a reload.
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) -> bool:
-    """Stop any running sync and remove entities."""
+    """Stop any running sync, remove entities, and the panel with the last camera."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         await entry.runtime_data.async_shutdown()
+        others = [
+            e
+            for e in hass.config_entries.async_loaded_entries(DOMAIN)
+            if e.entry_id != entry.entry_id
+        ]
+        if not others:
+            async_remove_panel(hass)
     return unloaded
 
 

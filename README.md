@@ -60,6 +60,19 @@ Files are saved as:
 4. *Settings > Devices & services > Add integration > Thinkware Dash Cam Sync*, with
    the car at home. Enter the IP and folder, and pick the types and cameras to sync.
 
+## Dash Cam panel
+
+A **Dash Cam** page is added to the sidebar: a catalogue of every downloaded
+clip, grouped by day with thumbnails. Filter by type (Event, Parking...),
+camera (Front/Rear) and period; click a clip to play it, switch between the
+Front and Rear views, step through clips with the arrow keys, or download it.
+
+Thumbnails are made with ffmpeg (built into Home Assistant) and kept in a
+hidden `.thumbs` folder next to the clips.
+
+> Browsers other than Safari usually can't play H.265/HEVC video. If a clip
+> won't play, use **Download** and open it in VLC.
+
 ## Entities
 
 | Entity | Meaning |
@@ -69,6 +82,7 @@ Files are saved as:
 | `sensor.*_files_pending` | Files left in the current sync |
 | `sensor.*_last_download` | Time of the last completed download (attribute `path`) |
 | `button.*_sync_now` | Check and sync immediately |
+| `event.*_new_clip` | Fires for every downloaded file (event type = clip type), so downloads show in the logbook and can trigger automations |
 
 Each finished download also fires the `thinkware_dashcam_file_downloaded` event
 with `path`, `name`, `category`, `channel`, `recorded`, `size` and
@@ -81,7 +95,8 @@ with `path`, `name`, `category`, `channel`, `recorded`, `size` and
 * The camera allows one app session at a time. If the phone app is connected, the
   sync fails and retries on the next poll.
 * Old clips are never deleted from the camera. It overwrites them itself (loop
-  recording). Clean up the destination folder yourself if needed.
+  recording). Clean up the destination folder yourself if needed: the integration
+  remembers what it has downloaded, so deleted clips are not downloaded again.
 
 ## Licence
 
