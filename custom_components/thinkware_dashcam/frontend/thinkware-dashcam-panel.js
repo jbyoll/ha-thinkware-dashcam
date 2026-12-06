@@ -419,7 +419,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const gPts = tel.dyn.map((v, i) => `${X(i * tel.dt).toFixed(1)},${(112 - (v / maxG) * 104).toFixed(1)}`).join(" ");
     // Knocks: thin bars where the sensor saw a sharp jolt (door, bump, impact)
     const knocks = (tel.jolt || [])
-      .map((v, i) => (v >= 0.15 ? `<line x1="${X(i * tel.dt)}" y1="112" x2="${X(i * tel.dt)}" y2="${(112 - (v / maxG) * 104).toFixed(1)}" class="knock"/>` : ""))
+      .map((v, i) => (v >= 0.3 ? `<line x1="${X(i * tel.dt)}" y1="112" x2="${X(i * tel.dt)}" y2="${(112 - (v / maxG) * 104).toFixed(1)}" class="knock"/>` : ""))
       .join("");
     const peakX = sm.jolt_g >= 0.3 && sm.jolt_t != null ? X(sm.jolt_t) : null;
     svg.innerHTML = `
