@@ -17,7 +17,9 @@ PLATFORMS = [
     Platform.BUTTON,
     Platform.DEVICE_TRACKER,
     Platform.EVENT,
+    Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
 
 # Set up from the UI only (no YAML).
@@ -36,6 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) ->
     """Create the coordinator, the entity platforms and the sidebar panel."""
     coordinator = ThinkwareCoordinator(hass, entry)
     await coordinator.library.async_load()  # "already downloaded" ledger
+    await coordinator.async_load_settings()  # last camera settings read
     # Don't fail setup when the car is away: the first refresh just reports
     # "offline" and polling keeps going.
     await coordinator.async_refresh()

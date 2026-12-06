@@ -6,12 +6,15 @@ import asyncio
 import logging
 import os
 import time
+from base64 import b64decode, b64encode
+from typing import Any
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -35,6 +38,9 @@ from .const import (
     car_dir,
 )
 from .library import Library, media_content_id
+from .settings import SettingsError
+from .settings import apply as apply_settings
+from .settings import parse as parse_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,6 +74,12 @@ class SyncState:
     progress: float | None = None          # overall % of this run
     speed: float | None = None             # MB/s averaged over this run
     eta: datetime | None = None            # estimated finish time
+    # Camera settings (see settings.py): last values read, and changes
+    # waiting for the camera to be reachable.
+    settings: dict[str, int] = field(default_factory=dict)
+    settings_read: datetime | None = None
+    settings_pending: dict[str, int] = field(default_factory=dict)
+    settings_error: str | None = None
 
 
 def category_for(cam_file: CamFile) -> str | None:
@@ -102,6 +114,11 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         self.state = SyncState()
         self._sync_task: asyncio.Task | None = None
         self.skip_reload = False  # set when we update the entry ourselves
+        # Last setup.cfg read from the camera, kept so settings show while away.
+        self._cfg: bytes | None = None
+        self._cfg_store: Store[dict[str, Any]] = Store(
+            hass, 1, f"{DOMAIN}.{entry.entry_id}.settings"
+        )
         # Catalogue, thumbnails and the "already downloaded" ledger.
         self.library = Library(hass, entry.entry_id, self.media_dir)
 
@@ -154,6 +171,60 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
             cam_file.recorded.strftime("%Y-%m-%d"),
             cam_file.name,
         )
+
+    # --- camera settings ---------------------------------------------------------
+    async def async_load_settings(self) -> None:
+        """Last known settings from .storage (shown while the car is away)."""
+        data = await self._cfg_store.async_load() or {}
+        if cfg := data.get("cfg"):
+            try:
+                self._cfg = b64decode(cfg)
+                self.state.settings = parse_settings(self._cfg)
+                self.state.settings_read = dt_util.parse_datetime(data.get("read") or "")
+            except (SettingsError, ValueError):
+                self._cfg = None
+
+    async def async_set_setting(self, key: str, value: int) -> None:
+        """Queue a settings change; applied as soon as the camera is reachable."""
+        self.state.settings_pending[key] = value
+        self._push()
+        if not self.syncing:
+            # Camera home and idle: connect now (a sync applies it first).
+            if await probe(self.host):
+                self.start_sync()
+
+    async def _sync_settings(self, client: ThinkwareClient) -> None:
+        """Read setup.cfg; write queued changes; read back to confirm."""
+        state = self.state
+        try:
+            cfg = await client.read_settings()
+            if state.settings_pending:
+                changes = dict(state.settings_pending)
+                new = apply_settings(cfg, changes)
+                if new != cfg:
+                    _LOGGER.info("Writing camera settings: %s", changes)
+                    await client.write_settings(new)
+                    cfg = await client.read_settings()
+                actual = parse_settings(cfg)
+                failed = {k: v for k, v in changes.items() if actual.get(k) != v}
+                for key in changes:
+                    state.settings_pending.pop(key, None)
+                if failed:
+                    raise SettingsError(f"camera did not keep {failed}")
+            state.settings = parse_settings(cfg)
+            state.settings_read = dt_util.utcnow()
+            state.settings_error = None
+            self._cfg = cfg
+            self._cfg_store.async_delay_save(
+                lambda: {"cfg": b64encode(self._cfg or b"").decode(), "read": state.settings_read.isoformat()},
+                5,
+            )
+        except SettingsError as err:
+            # Unknown model / layout or rejected change: never retry blindly.
+            _LOGGER.warning("Camera settings: %s", err)
+            state.settings_error = str(err)
+            state.settings_pending.clear()
+        self._push()
 
     def _remember_identity(self, model: str | None, uuid: str | None) -> None:
         """First contact with a camera added while away: save model + uuid."""
@@ -218,6 +289,7 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
             async with ThinkwareClient(self.host) as client:
                 state.model, state.uuid = client.model, client.uuid
                 self._remember_identity(client.model, client.uuid)
+                await self._sync_settings(client)
                 list_types = {CATEGORIES[c]["type"] for c in self.categories}
                 files = await client.list_files(list_types)
 
@@ -303,6 +375,9 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                         self.hass, SIGNAL_NEW_CLIP.format(self.entry.entry_id), details
                     )
                     self._push()
+                    # Settings changed while syncing are applied between files.
+                    if state.settings_pending:
+                        await self._sync_settings(client)
 
             state.status = STATUS_IDLE
             state.last_sync_finished = dt_util.utcnow()

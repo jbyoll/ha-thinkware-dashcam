@@ -32,6 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from .settings import CFG_READ_PATH, CFG_WRITE_PATH
 from .const import CMD_PORT, DATA_PORT
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,12 +47,21 @@ MSG_CANCEL_GET_FILE = 1287
 MSG_GET_STATUS = 2050      # string param picks what to report (see below)
 MSG_KEEPALIVE = 2051
 MSG_DEVICE_INFO = 2052
+MSG_PUT_FILE = 1286        # upload: ONLY the settings file (see below)
+MSG_SET_STATUS = 2049      # ONLY "cfg_set;" (apply uploaded settings)
 
 # Only these message ids may ever be sent.
 _ALLOWED_MSG_IDS = {
     MSG_START_SESSION, MSG_STOP_SESSION, MSG_SET_CLIENT_INFO, MSG_GET_FILE,
     MSG_CANCEL_GET_FILE, MSG_GET_STATUS, MSG_KEEPALIVE, MSG_DEVICE_INFO,
+    MSG_PUT_FILE, MSG_SET_STATUS,
 }
+# PUT_FILE may only write the settings scratch file the app itself uses;
+# firmware uploads go elsewhere and stay impossible.
+_ALLOWED_PUT_PATHS = {CFG_WRITE_PATH}
+# SET_STATUS may only apply settings. Delete ("delfile_index;"), format,
+# resets, Wi-Fi, firmware and the rest stay blocked.
+_ALLOWED_SET_STATUS = {"cfg_set;"}
 # GET_STATUS params that only read state. "filelist;<flags>" makes the cam
 # (re)write /tmp/FL0/list.txt, which is a RAM-disk scratch file, not the card.
 _ALLOWED_STATUS_PREFIXES = ("filelist;", "device", "space", "system", "curr_ssid")
@@ -207,6 +217,10 @@ class ThinkwareClient:
             param = str(msg.get("param", ""))
             if not param.startswith(_ALLOWED_STATUS_PREFIXES):
                 raise ThinkwareError(f"Refusing GET_STATUS param {param!r}")
+        if msg_id == MSG_PUT_FILE and msg.get("param") not in _ALLOWED_PUT_PATHS:
+            raise ThinkwareError(f"Refusing PUT_FILE to {msg.get('param')!r}")
+        if msg_id == MSG_SET_STATUS and msg.get("param") not in _ALLOWED_SET_STATUS:
+            raise ThinkwareError(f"Refusing SET_STATUS {msg.get('param')!r}")
 
     async def _read_message(self, timeout: float) -> dict:
         """Return the next complete JSON object from the command socket."""
@@ -282,6 +296,32 @@ class ThinkwareClient:
         if cam_md5 and cam_md5 != local:
             raise ThinkwareError(f"md5 mismatch for {cam_path}")
         return b"".join(chunks)
+
+    # --- settings ------------------------------------------------------------
+    async def read_settings(self) -> bytes:
+        """The camera's setup.cfg (a few hundred bytes)."""
+        return await self._fetch_to_memory(CFG_READ_PATH)
+
+    async def write_settings(self, data: bytes) -> None:
+        """Upload a new setup.cfg and apply it, exactly as the app does.
+
+        PUT_FILE to the scratch path with size + md5, send the bytes on the
+        data socket, wait for "put_file_complete", then SET_STATUS "cfg_set;".
+        The caller builds ``data`` with settings.apply(), which refuses any
+        change outside the exposed fields.
+        """
+        assert self._data_w is not None
+        digest = hashlib.md5(data).hexdigest()  # noqa: S324 - the camera's own check
+        await self._command(
+            {"msg_id": MSG_PUT_FILE, "param": CFG_WRITE_PATH, "offset": 0,
+             "size": len(data), "md5sum": digest}
+        )  # fmt: skip
+        self._data_w.write(data)
+        await self._data_w.drain()
+        done = await self._wait_for(MSG_NOTIFICATION, 30)
+        if done.get("type") != "put_file_complete":
+            raise ThinkwareError(f"Settings upload failed: {done}")
+        await self._command({"msg_id": MSG_SET_STATUS, "param": "cfg_set;"}, 30)
 
     # --- downloads -----------------------------------------------------------
     async def _get_file(

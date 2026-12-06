@@ -33,8 +33,9 @@ each type. Every file is written as `*.part`, checked against the camera's own
 md5, then renamed into place, so a car driving off mid-download never leaves a
 broken clip.
 
-The client only ever sends a small **read-only allow-list** of commands. Delete,
-format, settings, Wi-Fi and firmware commands are refused in code.
+The client only ever sends a small **allow-list** of commands. Delete, format,
+reset, record, Wi-Fi and firmware commands are refused in code; the only write
+allowed is the settings file (see *Camera settings*).
 
 Files are saved as:
 
@@ -85,6 +86,22 @@ hidden `.thumbs` folder next to the clips.
 
 > Browsers other than Safari usually can't play H.265/HEVC video. If a clip
 > won't play, use **Download** and open it in VLC.
+
+## Camera settings
+
+Common settings appear on the device page under *Configuration*, as switches and
+drop-downs: voice recording, speed stamp, parking mode and sensitivities,
+battery protection and cut-off voltage, HDR / Super Night Vision, safety camera
+and ADAS alerts, volumes and LEDs. They show the values last read from the camera.
+
+A change is saved to the camera the next time it is reachable (straight away if
+the car is home), exactly the way the Thinkware app does it, and then read back
+to confirm. Until then the entity shows the new value with `pending: true`.
+
+For safety only these settings are exposed. Resolution (needs a card format),
+memory partition, formatting, ADAS reset, Wi-Fi and internet settings are left
+to the Thinkware app, and every write is checked so that nothing else in the
+settings file changes. Supported model: U1000 Plus.
 
 ## Entities
 

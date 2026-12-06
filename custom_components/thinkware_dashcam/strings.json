@@ -118,6 +118,94 @@
       "last_position": {
         "name": "Last position"
       }
+    },
+    "select": {
+      "front_brightness": {
+        "name": "Front brightness"
+      },
+      "hdr": {
+        "name": "HDR"
+      },
+      "super_night_vision": {
+        "name": "Super Night Vision"
+      },
+      "event_sensitivity": {
+        "name": "Driving impact sensitivity"
+      },
+      "parking_mode": {
+        "name": "Parking mode"
+      },
+      "parking_impact_sensitivity": {
+        "name": "Parking impact sensitivity"
+      },
+      "motion_sensitivity": {
+        "name": "Motion detection sensitivity"
+      },
+      "parking_wait_time": {
+        "name": "Parking mode waiting time"
+      },
+      "cutoff_voltage_12v": {
+        "name": "Battery cut-off voltage (12 V)"
+      },
+      "battery_vehicle_type": {
+        "name": "Battery vehicle type"
+      },
+      "fcws": {
+        "name": "Forward collision warning"
+      },
+      "low_speed_fcws": {
+        "name": "Low-speed collision warning"
+      },
+      "ldws": {
+        "name": "Lane departure warning"
+      },
+      "ldws_speed": {
+        "name": "Lane departure warning speed"
+      },
+      "adas_vehicle_type": {
+        "name": "ADAS vehicle type"
+      },
+      "system_volume": {
+        "name": "System volume"
+      },
+      "adas_volume": {
+        "name": "ADAS volume"
+      },
+      "safety_camera_volume": {
+        "name": "Safety camera volume"
+      }
+    },
+    "switch": {
+      "audio_record": {
+        "name": "Voice recording"
+      },
+      "speed_stamp": {
+        "name": "Speed stamp"
+      },
+      "smart_parking": {
+        "name": "Smart parking recording"
+      },
+      "radar": {
+        "name": "Radar"
+      },
+      "battery_protection": {
+        "name": "Battery protection"
+      },
+      "safety_camera_alert": {
+        "name": "Safety camera alerts"
+      },
+      "mobile_zone_alert": {
+        "name": "Mobile zone alerts"
+      },
+      "fvdw": {
+        "name": "Front vehicle departure warning"
+      },
+      "security_led": {
+        "name": "Security LED"
+      },
+      "rear_led": {
+        "name": "Rear camera LED"
+      }
     }
   }
 }
