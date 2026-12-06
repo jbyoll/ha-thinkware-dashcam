@@ -48,6 +48,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("speed_stamp", 0x200, 4, "switch", icon="mdi:speedometer"),
     Setting("front_brightness", 0x40, 4, "select", {0: "Dark", 1: "Mid", 2: "Bright"}, "mdi:brightness-6"),
     Setting("hdr", 0x249, 1, "select", {0: "Disabled", 1: "Enabled", 2: "Auto"}, "mdi:hdr"),
+    # Stored as two flags, driving (0x218) and parking (0x1FC); see
+    # _NIGHT_VISION below. Values here are the app's combined choice.
     Setting(
         "super_night_vision", 0x218, 4, "select",
         {0: "Disabled", 1: "Continuous mode", 2: "Parking mode", 3: "Continuous + parking"},
@@ -101,6 +103,14 @@ SETTINGS: tuple[Setting, ...] = (
 BY_KEY = {s.key: s for s in SETTINGS}
 
 
+# Super Night Vision: the app shows one choice but the file has two int32
+# flags. choice = drive + (2 if parking else 0). Turning driving night vision
+# on also turns HDR off, as the app does (they can't run together).
+_NV_DRIVE = 0x218
+_NV_PARK = 0x1FC
+_HDR = 0x249
+
+
 class SettingsError(Exception):
     """The config file is not one we understand; nothing is written."""
 
@@ -119,6 +129,10 @@ def _check(cfg: bytes) -> str:
 
 
 def read_value(cfg: bytes, setting: Setting) -> int:
+    if setting.key == "super_night_vision":
+        drive = struct.unpack_from("<i", cfg, _NV_DRIVE)[0]
+        park = struct.unpack_from("<i", cfg, _NV_PARK)[0]
+        return (1 if drive == 1 else 0) + (2 if park == 1 else 0)
     if setting.size == 1:
         return cfg[setting.offset]
     return struct.unpack_from("<i", cfg, setting.offset)[0]
@@ -142,6 +156,16 @@ def apply(cfg: bytes, changes: dict[str, int]) -> bytes:
         allowed = {0, 1} if setting.kind == "switch" else set(setting.options)
         if value not in allowed:
             raise SettingsError(f"{value!r} is not a valid value for {key}")
+        if key == "super_night_vision":
+            drive, park = int(value in (1, 3)), int(value in (2, 3))
+            struct.pack_into("<i", out, _NV_DRIVE, drive)
+            struct.pack_into("<i", out, _NV_PARK, park)
+            touched.update(range(_NV_DRIVE, _NV_DRIVE + 4))
+            touched.update(range(_NV_PARK, _NV_PARK + 4))
+            if drive:
+                out[_HDR] = 0
+                touched.add(_HDR)
+            continue
         if setting.size == 1:
             out[setting.offset] = value
         else:
