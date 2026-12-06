@@ -27,7 +27,7 @@ from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.http import KEY_HASS
 
-from .telemetry import dynamic_g
+from .telemetry import dynamic_g, jolts
 from .const import (
     DOMAIN,
     PANEL_COMPONENT,
@@ -190,7 +190,11 @@ async def ws_telemetry(
             if data is None:
                 break
             # Gravity-free acceleration for the graph, computed on request.
-            data = {**data, "dyn": dynamic_g(data["g"], data["dt"])}
+            data = {
+                **data,
+                "dyn": dynamic_g(data["g"], data["dt"]),
+                "jolt": jolts(data["g"], data["dt"]),
+            }
             connection.send_result(msg["id"], data)
             return
     connection.send_error(msg["id"], "not_found", "No telemetry for this clip")

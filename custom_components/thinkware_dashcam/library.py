@@ -244,7 +244,7 @@ class Library:
             seen.add(src)
             name = os.path.basename(src)
             meta = os.path.join(self.thumb_dir, _meta_name(name))
-            if not await self.hass.async_add_executor_job(os.path.exists, meta):
+            if await self.hass.async_add_executor_job(_read_summary, meta) is None:
                 summary = await self.hass.async_add_executor_job(self._make_meta, src, meta)
                 self._summaries[name] = summary
                 if summary and summary.get("has_gps"):
@@ -326,7 +326,9 @@ def _read_json(path: str) -> dict[str, Any] | None:
 def _read_summary(path: str) -> dict[str, Any] | None:
     """Summary part of a telemetry file; None if not extracted yet."""
     data = _read_json(path)
-    return data.get("summary") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or data.get("v") != TELEMETRY_VERSION:
+        return None  # missing or made by an older version: extract again
+    return data.get("summary")
 
 
 def _thumb_name(video_name: str) -> str:

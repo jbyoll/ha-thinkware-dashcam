@@ -22,7 +22,7 @@ import struct
 from datetime import UTC, datetime
 from typing import Any
 
-TELEMETRY_VERSION = 1
+TELEMETRY_VERSION = 2
 _KNOTS_TO_KMH = 1.852
 _CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"stbl"}
 
@@ -200,27 +200,87 @@ def extract(path: str) -> dict[str, Any]:
     return {"v": TELEMETRY_VERSION, "dt": dt, "g": g, "gps": gps, "summary": _summary(g, gps, dt, first_utc)}
 
 
-def dynamic_g(g: list[list[float]], dt: float) -> list[float]:
-    """Acceleration without gravity: distance from a 2 s rolling average."""
-    half = max(1, int(1.0 / dt))
-    out: list[float] = []
+def _gravity(g: list[list[float]]) -> list[float]:
+    """Gravity (and mounting tilt) as seen by the camera: per-axis median.
+
+    The camera is fixed to the windscreen, so over a clip most readings are
+    gravity plus small changes; the median ignores braking, turns and knocks.
+    """
+    return [sorted(v[k] for v in g)[len(g) // 2] for k in range(3)]
+
+
+def _smooth(g: list[list[float]], half: int) -> list[list[float]]:
+    """Centred moving average of the 3-axis readings."""
+    out = []
     for i in range(len(g)):
-        window = g[max(0, i - half) : i + half + 1]
-        base = [sum(v[k] for v in window) / len(window) for k in range(3)]
-        out.append(round(math.dist(g[i], base), 3))
+        w = g[max(0, i - half) : i + half + 1]
+        out.append([sum(v[k] for v in w) / len(w) for k in range(3)])
     return out
 
 
+def dynamic_g(g: list[list[float]], dt: float) -> list[float]:
+    """The car's own acceleration in g (braking, accelerating, cornering).
+
+    Readings are averaged over ~1 s, so a sharp knock (a door shutting,
+    a pothole) doesn't count as G-force; see ``jolts`` for those. Gravity is
+    removed using the clip's median reading.
+    """
+    if not g:
+        return []
+    grav = _gravity(g)
+    return [round(math.dist(v, grav), 3) for v in _smooth(g, max(1, int(0.5 / dt)))]
+
+
+def jolts(g: list[list[float]], dt: float) -> list[float]:
+    """Short sharp knocks in g: the part of each reading the 1 s average misses.
+
+    This is what makes the camera save an Event while parked (door, bump).
+    """
+    if not g:
+        return []
+    smooth = _smooth(g, max(1, int(0.5 / dt)))
+    return [round(math.dist(v, s), 3) for v, s in zip(g, smooth, strict=True)]
+
+
+def _peak(values: list[float], dt: float) -> tuple[float | None, float | None]:
+    if not values:
+        return None, None
+    i = max(range(len(values)), key=values.__getitem__)
+    return values[i], round(i * dt, 1)
+
+
+def _gps_accel(gps: list[list[Any]]) -> tuple[float | None, float | None]:
+    """Hardest braking and acceleration in g from GPS speed changes.
+
+    Independent of how the camera is mounted, so a good check on the
+    G-sensor for straight-line braking.
+    """
+    rates = [
+        (b[3] - a[3]) / 3.6 / (b[0] - a[0]) / 9.81
+        for a, b in zip(gps, gps[1:], strict=False)
+        if b[0] > a[0]
+    ]
+    if not rates:
+        return None, None
+    return round(max(0.0, -min(rates)), 2), round(max(0.0, max(rates)), 2)
+
+
 def _summary(g, gps, dt, first_utc) -> dict[str, Any]:
-    dyn = dynamic_g(g, dt) if g else []
-    peak = max(range(len(dyn)), key=dyn.__getitem__) if dyn else None
+    peak_g, peak_t = _peak(dynamic_g(g, dt), dt)
+    jolt_g, jolt_t = _peak(jolts(g, dt), dt)
+    brake_g, accel_g = _gps_accel(gps)
     dist = sum(_haversine(tuple(a[1:3]), tuple(b[1:3])) for a, b in zip(gps, gps[1:], strict=False))
     return {
+        "v": TELEMETRY_VERSION,
         "has_gps": bool(gps),
         "max_kmh": max((p[3] for p in gps), default=None),
         "distance_m": round(dist),
-        "peak_g": dyn[peak] if peak is not None else None,
-        "peak_t": round(peak * dt, 1) if peak is not None else None,
+        "peak_g": peak_g,      # car's acceleration (smoothed)
+        "peak_t": peak_t,
+        "jolt_g": jolt_g,      # sharpest knock
+        "jolt_t": jolt_t,
+        "brake_g": brake_g,    # hardest braking from GPS speed
+        "accel_g": accel_g,    # hardest acceleration from GPS speed
         "start": gps[0][1:3] if gps else None,
         "end": gps[-1][1:3] if gps else None,
         "utc_start": first_utc.isoformat() if first_utc else None,

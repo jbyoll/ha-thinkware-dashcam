@@ -244,6 +244,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const bits = [];
     if (t.max_kmh != null) bits.push(`${Math.round(t.max_kmh)} km/h`);
     if (t.peak_g != null && t.peak_g >= 0.3) bits.push(`<span class="${t.peak_g >= 0.8 ? "hot" : ""}">${t.peak_g.toFixed(1)} g</span>`);
+    if (t.jolt_g != null && t.jolt_g >= 0.3) bits.push(`<span class="${t.jolt_g >= 1 ? "hot" : ""}">knock ${t.jolt_g.toFixed(1)} g</span>`);
     return bits.length ? `<div class="tel">${bits.join(" · ")}</div>` : "";
   }
 
@@ -274,7 +275,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
               <div class="map" id="map"></div>
               <div class="stats" id="stats"></div>
               <svg class="graph" id="graph" viewBox="0 0 1000 120" preserveAspectRatio="none" role="img" aria-label="Speed and G-force"></svg>
-              <div class="legend"><span class="lg-speed">Speed</span><span class="lg-g">G-force</span><span class="hint">Click the graph to jump</span></div>
+              <div class="legend"><span class="lg-speed">Speed</span><span class="lg-g">G-force</span><span class="lg-knock">Knocks</span><span class="hint">Click the graph to jump</span></div>
             </div>
           </div>
           <div class="dfoot">
@@ -403,7 +404,9 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const bits = [];
     if (sm.max_kmh != null) bits.push(`Top <b>${Math.round(sm.max_kmh)} km/h</b>`);
     if (sm.distance_m) bits.push(`<b>${sm.distance_m >= 1000 ? (sm.distance_m / 1000).toFixed(1) + " km" : sm.distance_m + " m"}</b>`);
-    if (sm.peak_g != null) bits.push(`Peak <b class="${sm.peak_g >= 0.8 ? "hot" : ""}">${sm.peak_g.toFixed(2)} g</b> at ${fmtT(sm.peak_t || 0)}`);
+    if (sm.brake_g) bits.push(`Braking <b class="${sm.brake_g >= 0.5 ? "hot" : ""}">${sm.brake_g.toFixed(2)} g</b>`);
+    if (sm.peak_g != null) bits.push(`G-force <b class="${sm.peak_g >= 0.8 ? "hot" : ""}">${sm.peak_g.toFixed(2)} g</b>`);
+    if (sm.jolt_g != null && sm.jolt_g >= 0.3) bits.push(`Knock <b class="${sm.jolt_g >= 1 ? "hot" : ""}">${sm.jolt_g.toFixed(1)} g</b> at ${fmtT(sm.jolt_t || 0)}`);
     if (!tel.gps.length) bits.push("No GPS fix");
     root.getElementById("stats").innerHTML = bits.join(" · ");
 
@@ -411,13 +414,18 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const svg = root.getElementById("graph");
     const X = (t) => (t / dur) * 1000;
     const maxKmh = Math.max(30, ...tel.gps.map((p) => p[3]));
-    const maxG = Math.max(0.5, ...tel.dyn);
+    const maxG = Math.max(0.5, ...tel.dyn, ...(tel.jolt || []));
     const speedPts = tel.gps.map((p) => `${X(p[0]).toFixed(1)},${(112 - (p[3] / maxKmh) * 104).toFixed(1)}`).join(" ");
     const gPts = tel.dyn.map((v, i) => `${X(i * tel.dt).toFixed(1)},${(112 - (v / maxG) * 104).toFixed(1)}`).join(" ");
-    const peakX = sm.peak_t != null ? X(sm.peak_t) : null;
+    // Knocks: thin bars where the sensor saw a sharp jolt (door, bump, impact)
+    const knocks = (tel.jolt || [])
+      .map((v, i) => (v >= 0.15 ? `<line x1="${X(i * tel.dt)}" y1="112" x2="${X(i * tel.dt)}" y2="${(112 - (v / maxG) * 104).toFixed(1)}" class="knock"/>` : ""))
+      .join("");
+    const peakX = sm.jolt_g >= 0.3 && sm.jolt_t != null ? X(sm.jolt_t) : null;
     svg.innerHTML = `
       <line x1="0" y1="112" x2="1000" y2="112" class="axis"/>
       ${peakX != null ? `<line x1="${peakX}" y1="0" x2="${peakX}" y2="120" class="peak"/>` : ""}
+      ${knocks}
       <polyline points="${gPts}" class="g"/>
       ${speedPts ? `<polyline points="${speedPts}" class="speed"/>` : ""}
       <line id="cursor" x1="0" y1="0" x2="0" y2="120" class="cursor"/>`;
@@ -640,7 +648,8 @@ const STYLE = `
   .graph .cursor { stroke:var(--primary-text-color); stroke-width:1.5; vector-effect:non-scaling-stroke; }
   .legend { display:flex; gap:12px; font-size:11px; color:var(--secondary-text-color); }
   .legend span::before { content:""; display:inline-block; width:10px; height:3px; margin-right:5px; vertical-align:middle; border-radius:2px; }
-  .lg-speed::before { background:#38bdf8; } .lg-g::before { background:#f97316; } .hint { margin-left:auto; } .hint::before { display:none !important; }
+  .lg-speed::before { background:#38bdf8; } .lg-g::before { background:#f97316; } .lg-knock::before { background:#a855f7; }
+  .graph .knock { stroke:#a855f7; stroke-width:2; vector-effect:non-scaling-stroke; opacity:.8; } .hint { margin-left:auto; } .hint::before { display:none !important; }
   .tel { padding:6px 10px 0; font-size:12px; color:var(--secondary-text-color); }
   .tabs { display:flex; gap:6px; }
   .tab { font:inherit; font-size:13px; padding:6px 14px; border-radius:16px; border:1px solid var(--divider-color); background:transparent;
