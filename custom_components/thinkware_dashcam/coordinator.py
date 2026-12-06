@@ -258,14 +258,20 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         state = self.state
         if not state.run_total:
             return
+        # Values are rounded so the sensors only change when it matters:
+        # each change is a state write (recorder + Activity log).
         state.progress = round(
-            100 * (state.run_done + run.current_fraction) / state.run_total, 1
+            100 * (state.run_done + run.current_fraction) / state.run_total
         )
         speed = run.bytes_per_second
-        state.speed = round(speed / 1e6, 2) if speed else None
+        state.speed = round(speed / 1e6, 1) if speed else None
         remaining = run.remaining_bytes(state.pending)
         if speed and remaining is not None:
-            state.eta = dt_util.utcnow() + timedelta(seconds=remaining / speed)
+            eta = dt_util.utcnow() + timedelta(seconds=remaining / speed)
+            eta = eta.replace(second=0, microsecond=0)
+            # Only move the estimate when it shifts by 5 min or more.
+            if state.eta is None or abs((eta - state.eta).total_seconds()) >= 300:
+                state.eta = eta
 
     def _push(self) -> None:
         """Send the current state to entities."""
