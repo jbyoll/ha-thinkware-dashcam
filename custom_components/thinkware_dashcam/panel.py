@@ -116,7 +116,7 @@ async def ws_clips(
         cameras.append(
             {
                 "entry_id": entry.entry_id,
-                "title": entry.title,
+                "title": entry.title,  # the car name
                 "status": st.status,
                 "online": st.online,
                 "pending": st.pending,

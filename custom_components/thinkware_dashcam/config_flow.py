@@ -22,14 +22,19 @@ from .const import (
     CHANNELS,
     CONF_CATEGORIES,
     CONF_CHANNELS,
+    CONF_FOLDER,
     CONF_HOST,
     CONF_MEDIA_DIR,
+    CONF_NAME,
     CONF_SCAN_INTERVAL,
     DEFAULT_CATEGORIES,
     DEFAULT_CHANNELS,
     DEFAULT_MEDIA_DIR,
+    DEFAULT_NAME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    car_dir,
+    folder_for,
 )
 
 
@@ -78,6 +83,22 @@ async def _check_media_dir(hass: HomeAssistant, path: str) -> str | None:
     return None
 
 
+def _folder_in_use(hass: HomeAssistant, media_dir: str, folder: str, skip: str | None = None) -> bool:
+    """True if another camera already saves into the same folder."""
+    target = os.path.normpath(car_dir(media_dir, folder))
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id == skip:
+            continue
+        opts = {**entry.data, **entry.options}
+        other = car_dir(opts.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR), opts.get(CONF_FOLDER))
+        other = os.path.normpath(other)
+        # Same folder, or one inside the other (a pre-v0.5 camera saving into
+        # the top folder would see the new car's clips).
+        if target == other or target.startswith(other + os.sep) or other.startswith(target + os.sep):
+            return True
+    return False
+
+
 class ThinkwareConfigFlow(ConfigFlow, domain=DOMAIN):
     """Add a camera: needs it to be reachable once (car at home)."""
 
@@ -89,8 +110,14 @@ class ThinkwareConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
+            name = user_input[CONF_NAME].strip() or DEFAULT_NAME
+            folder = folder_for(name)
+            # Each car gets its own subfolder so clips never mix.
+            user_input = {**user_input, CONF_NAME: name, CONF_FOLDER: folder}
             if err := await _check_media_dir(self.hass, user_input[CONF_MEDIA_DIR]):
                 errors[CONF_MEDIA_DIR] = err
+            elif _folder_in_use(self.hass, user_input[CONF_MEDIA_DIR], folder):
+                errors[CONF_NAME] = "folder_in_use"
             else:
                 try:
                     # A session start + device info proves it is a Thinkware cam.
@@ -103,11 +130,15 @@ class ThinkwareConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(uuid or host)
                 self._abort_if_unique_id_configured(updates={CONF_HOST: host})
                 data = {**user_input, CONF_HOST: host, "model": model}
-                return self.async_create_entry(
-                    title=f"Thinkware {model or 'Dash Cam'}", data=data
-                )
+                return self.async_create_entry(title=name, data=data)
 
-        schema = vol.Schema({vol.Required(CONF_HOST): str}).extend(
+        defaults = user_input or {}
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, DEFAULT_NAME)): str,
+                vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, vol.UNDEFINED)): str,
+            }
+        ).extend(
             _options_schema(user_input or {}).schema
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
@@ -121,7 +152,9 @@ class ThinkwareConfigFlow(ConfigFlow, domain=DOMAIN):
             # The real uuid replaces this on first contact (see coordinator).
             await self.async_set_unique_id(f"host:{host}")
             self._abort_if_unique_id_configured()
-            return self.async_create_entry(title="Thinkware Dash Cam", data=self._pending)
+            return self.async_create_entry(
+                title=self._pending[CONF_NAME], data=self._pending
+            )
         return self.async_show_form(
             step_id="offline",
             data_schema=vol.Schema({}),
@@ -145,6 +178,13 @@ class ThinkwareOptionsFlow(OptionsFlow):
         if user_input is not None:
             if err := await _check_media_dir(self.hass, user_input[CONF_MEDIA_DIR]):
                 errors[CONF_MEDIA_DIR] = err
+            elif _folder_in_use(
+                self.hass,
+                user_input[CONF_MEDIA_DIR],
+                self.config_entry.data.get(CONF_FOLDER),
+                skip=self.config_entry.entry_id,
+            ):
+                errors[CONF_MEDIA_DIR] = "folder_in_use"
             else:
                 return self.async_create_entry(data=user_input)
         return self.async_show_form(

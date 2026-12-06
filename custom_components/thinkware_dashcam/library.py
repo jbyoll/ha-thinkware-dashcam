@@ -101,8 +101,12 @@ class Library:
     def _scan(self) -> list[dict[str, Any]]:
         """Walk the media folder (executor). One dict per downloaded file."""
         files: list[dict[str, Any]] = []
-        for root, dirs, names in os.walk(self.media_dir):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]  # skip .thumbs
+        # Only this car's category folders (Event, Parking Event...): a camera
+        # set up before v0.5 saves into the top folder, next to other cars'.
+        tops = [os.path.join(self.media_dir, m["folder"]) for m in CATEGORIES.values()]
+        walks = (w for top in tops if os.path.isdir(top) for w in os.walk(top))
+        for root, dirs, names in walks:
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
             for name in names:
                 m = _NAME_RE.match(name)
                 if not m or m["ext"].lower() not in _VIDEO_EXT:

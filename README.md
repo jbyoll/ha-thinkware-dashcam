@@ -39,9 +39,15 @@ format, settings, Wi-Fi and firmware commands are refused in code.
 Files are saved as:
 
 ```
-<folder>/<Type>/<YYYY-MM-DD>/<original filename>
-/media/dashcam/Event/2026-12-06/EVT_20261206_115250_F.MP4
+<folder>/<Car name>/<Type>/<YYYY-MM-DD>/<original filename>
+/media/dashcam/Audi/Event/2026-12-06/EVT_20261206_115250_F.MP4
 ```
+
+### Several cars
+
+Add the integration once per camera, each with its own car name and IP. Every
+car gets its own folder, sensors and sync, and the Dash Cam page gets a car
+filter.
 
 ## Install (HACS)
 
@@ -57,8 +63,9 @@ Files are saved as:
 3. Create the destination folder. For a NAS: *Settings > System > Storage >
    Add network storage*, usage **Media**, name e.g. `dashcam`. It appears as
    `/media/dashcam` and in the Media browser under *My media*.
-4. *Settings > Devices & services > Add integration > Thinkware Dash Cam Sync*, with
-   the car at home. Enter the IP and folder, and pick the types and cameras to sync.
+4. *Settings > Devices & services > Add integration > Thinkware Dash Cam Sync*.
+   Enter a car name, the IP and the folder, and pick the types and cameras to
+   sync. If the car is away, choose to add it anyway: it syncs when it is next home.
 
 ## Dash Cam panel
 

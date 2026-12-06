@@ -5,11 +5,15 @@
         "title": "Thinkware Dash Cam Sync",
         "description": "The camera must be on your home Wi-Fi (car at home) while you add it. Give it a fixed IP in your router. Create the media folder first, e.g. add a NAS share under Settings > System > Storage with usage Media, which appears as /media/dashcam (the name you gave it).",
         "data": {
+          "name": "Car name",
           "host": "Camera IP address",
-          "media_dir": "Save recordings to (folder)",
+          "media_dir": "Save recordings to (folder; each car gets its own subfolder)",
           "categories": "Recording types to download",
           "channels": "Cameras to download",
           "scan_interval": "Check for the camera every (seconds)"
+        },
+        "data_description": {
+          "name": "Shown on the Dash Cam page. Clips go in a folder with this name, e.g. /media/dashcam/Audi."
         }
       },
       "offline": {
@@ -20,7 +24,8 @@
     "error": {
       "cannot_connect": "Could not talk to the camera on TCP 7878/8787. Is the car home and the camera on Wi-Fi?",
       "media_dir_missing": "That folder does not exist. Add the network storage first.",
-      "media_dir_not_allowed": "Home Assistant may not write there. Use a folder under /media."
+      "media_dir_not_allowed": "Home Assistant may not write there. Use a folder under /media.",
+      "folder_in_use": "Another camera already saves there. Use a different car name."
     },
     "abort": {
       "already_configured": "This camera is already set up."
@@ -39,7 +44,8 @@
     },
     "error": {
       "media_dir_missing": "That folder does not exist. Add the network storage first.",
-      "media_dir_not_allowed": "Home Assistant may not write there. Use a folder under /media."
+      "media_dir_not_allowed": "Home Assistant may not write there. Use a folder under /media.",
+      "folder_in_use": "Another camera already saves into this folder."
     }
   },
   "selector": {

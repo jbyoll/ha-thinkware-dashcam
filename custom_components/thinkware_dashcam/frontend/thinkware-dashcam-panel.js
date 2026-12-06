@@ -39,6 +39,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
     // Filter state. Continuous is off by default: it is mostly routine driving.
     this._cats = new Set(Object.keys(CATEGORIES).filter((c) => c !== "continuous"));
     this._channel = "all"; // all | F | R | I
+    this._car = "all"; // all | <entry_id> (only shown with more than one camera)
     this._period = "all"; // all | 1 | 7 | 30 (days)
     this._limit = PAGE;
     this._player = null; // { key, channel } of the open clip
@@ -90,6 +91,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const since = this._period === "all" ? 0 : Date.now() - Number(this._period) * 86400000;
     return clips.filter(
       (c) =>
+        (this._car === "all" || c.entry_id === this._car) &&
         this._cats.has(c.category) &&
         (this._channel === "all" || c.channels[this._channel]) &&
         (!since || parseLocal(c.recorded).getTime() >= since)
@@ -102,7 +104,8 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const clips = this._filtered();
     const all = this._data?.clips || [];
     const counts = {};
-    for (const c of all) counts[c.category] = (counts[c.category] || 0) + 1;
+    for (const c of all)
+      if (this._car === "all" || c.entry_id === this._car) counts[c.category] = (counts[c.category] || 0) + 1;
 
     root.innerHTML = `
       <style>${STYLE}</style>
@@ -111,7 +114,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
         <div class="title">Dash Cam</div>
         <div class="spacer"></div>
         ${this._statusHtml()}
-        <button class="btn" id="sync" title="Check for the camera and sync now">Sync now</button>
+        <button class="btn" id="sync" title="Check for the camera(s) and sync now">Sync now</button>
       </div>
       <div class="filters">
         <div class="chips">
@@ -123,6 +126,14 @@ class ThinkwareDashcamPanel extends HTMLElement {
             .join("")}
         </div>
         <div class="selects">
+          ${this._multi()
+            ? `<select id="car" aria-label="Car">
+                 <option value="all">All cars</option>
+                 ${this._data.cameras
+                   .map((c) => `<option value="${esc(c.entry_id)}" ${this._car === c.entry_id ? "selected" : ""}>${esc(c.title)}</option>`)
+                   .join("")}
+               </select>`
+            : ""}
           <select id="channel" aria-label="Camera">
             <option value="all">All cameras</option>
             ${["F", "R", "I"].map((c) => `<option value="${c}" ${this._channel === c ? "selected" : ""}>${CHANNEL_LABEL[c]}</option>`).join("")}
@@ -147,6 +158,14 @@ class ThinkwareDashcamPanel extends HTMLElement {
     if (this._player) this._loadVideo(clips);
   }
 
+  // More than one camera set up: show car names and the car filter.
+  _multi() {
+    return (this._data?.cameras?.length || 0) > 1;
+  }
+  _carName(entryId) {
+    return this._data?.cameras?.find((c) => c.entry_id === entryId)?.title || "";
+  }
+
   _statusHtml() {
     const cams = this._data?.cameras || [];
     return cams
@@ -154,6 +173,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
         let text = { offline: "Car away", idle: "Online", syncing: "Syncing", error: "Error" }[c.status] || c.status;
         if (c.status === "syncing" && c.pending) text += ` · ${c.pending} left`;
         const title = c.last_error ? esc(c.last_error) : c.last_sync_finished ? `Last sync ${new Date(c.last_sync_finished).toLocaleString()}` : "";
+        if (this._multi()) text = `${c.title}: ${text}`;
         return `<span class="status s-${esc(c.status)}" title="${title}"><span class="dot"></span>${esc(text)}</span>`;
       })
       .join("");
@@ -200,7 +220,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
           <span class="badge" style="background:${m.color}">${esc(m.label)}</span>
           <span class="chans">${Object.keys(clip.channels).sort().map((c) => `<span>${c}</span>`).join("")}</span>
         </div>
-        <div class="meta"><span class="time">${esc(time)}</span><span class="size">${fmtSize(clip.size)}</span></div>
+        <div class="meta"><span class="time">${esc(time)}${this._multi() ? `<span class="car">${esc(this._carName(clip.entry_id))}</span>` : ""}</span><span class="size">${fmtSize(clip.size)}</span></div>
       </button>`;
   }
 
@@ -216,7 +236,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
         <div class="dialog" role="dialog" aria-modal="true">
           <div class="dhead">
             <span class="badge" style="background:${m.color}">${esc(m.label)}</span>
-            <span class="dtitle">${esc(d.toLocaleString())}</span>
+            <span class="dtitle">${this._multi() ? `${esc(this._carName(clip.entry_id))} · ` : ""}${esc(d.toLocaleString())}</span>
             <div class="spacer"></div>
             <button class="icon" id="close" aria-label="Close">✕</button>
           </div>
@@ -250,6 +270,11 @@ class ThinkwareDashcamPanel extends HTMLElement {
         this._render();
       })
     );
+    root.getElementById("car")?.addEventListener("change", (e) => {
+      this._car = e.target.value;
+      this._limit = PAGE;
+      this._render();
+    });
     root.getElementById("channel")?.addEventListener("change", (e) => {
       this._channel = e.target.value;
       this._render();
@@ -408,6 +433,7 @@ const STYLE = `
   .chans span { font-size:10px; font-weight:700; color:#fff; background:rgba(0,0,0,.6); border-radius:4px; padding:1px 5px; }
   .meta { display:flex; justify-content:space-between; padding:8px 10px; font-size:13px; }
   .size { color:var(--secondary-text-color); }
+  .car { margin-left:8px; font-size:12px; color:var(--secondary-text-color); }
   .more { text-align:center; margin:24px 0; }
   .empty { text-align:center; color:var(--secondary-text-color); padding:80px 16px; }
   .empty .sub { font-size:13px; }

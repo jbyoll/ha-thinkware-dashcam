@@ -10,6 +10,10 @@ CONF_MEDIA_DIR = "media_dir"          # absolute folder clips are written to
 CONF_CATEGORIES = "categories"        # list of category keys to sync
 CONF_CHANNELS = "channels"            # list of channel letters to sync (F/R/I)
 CONF_SCAN_INTERVAL = "scan_interval"  # seconds between "is the cam home?" checks
+CONF_NAME = "name"                    # car name, e.g. "Audi" (entry title)
+CONF_FOLDER = "folder"                # this car's subfolder of media_dir
+
+DEFAULT_NAME = "Car"
 
 DEFAULT_MEDIA_DIR = "/media/dashcam"
 DEFAULT_SCAN_INTERVAL = 120
@@ -49,3 +53,19 @@ PANEL_COMPONENT = "thinkware-dashcam-panel"   # custom element name
 PANEL_TITLE = "Dash Cam"
 PANEL_ICON = "mdi:camcorder"
 STATIC_URL = f"/{DOMAIN}_static"              # serves frontend/*.js
+
+
+def folder_for(name: str) -> str:
+    """Car name -> safe folder name ("Jason's car" stays, "a/b" -> "a-b")."""
+    cleaned = "".join("-" if c in '/\\:*?"<>|' else c for c in name).strip(" .")
+    return cleaned or DEFAULT_NAME
+
+
+def car_dir(media_dir: str, folder: str | None) -> str:
+    """Where one car's clips live: <media_dir>/<folder>.
+
+    Entries made before v0.5 have no folder and use media_dir itself.
+    """
+    import os  # noqa: PLC0415
+
+    return os.path.join(media_dir, folder) if folder else media_dir

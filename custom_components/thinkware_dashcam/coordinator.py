@@ -20,6 +20,7 @@ from .const import (
     CATEGORIES,
     CONF_CATEGORIES,
     CONF_CHANNELS,
+    CONF_FOLDER,
     CONF_HOST,
     CONF_MEDIA_DIR,
     CONF_SCAN_INTERVAL,
@@ -30,6 +31,7 @@ from .const import (
     DOMAIN,
     EVENT_FILE_DOWNLOADED,
     SIGNAL_NEW_CLIP,
+    car_dir,
 )
 from .library import Library, media_content_id
 
@@ -76,7 +78,10 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         self.entry = entry
         opts = {**entry.data, **entry.options}
         self.host: str = opts[CONF_HOST]
-        self.media_dir: str = opts.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR)
+        # The NAS folder chosen in setup (must exist) and this car's own
+        # subfolder in it, created on the first sync.
+        self.base_dir: str = opts.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR)
+        self.media_dir: str = car_dir(self.base_dir, entry.data.get(CONF_FOLDER))
         self.categories: list[str] = opts.get(CONF_CATEGORIES, DEFAULT_CATEGORIES)
         self.channels: list[str] = opts.get(CONF_CHANNELS, DEFAULT_CHANNELS)
         interval = int(opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
@@ -135,7 +140,7 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
 
     # --- sync ----------------------------------------------------------------
     def _dest_path(self, cam_file: CamFile, category: str) -> str:
-        """NAS layout: <media_dir>/<Category>/<YYYY-MM-DD>/<original name>."""
+        """NAS layout: <media_dir>/<Car>/<Category>/<YYYY-MM-DD>/<original name>."""
         return os.path.join(
             self.media_dir,
             CATEGORIES[category]["folder"],
@@ -179,11 +184,14 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         state.last_error = None
         self._push()
         try:
-            if not await self.hass.async_add_executor_job(os.path.isdir, self.media_dir):
+            if not await self.hass.async_add_executor_job(os.path.isdir, self.base_dir):
                 raise ThinkwareError(
-                    f"Media folder {self.media_dir} does not exist. Add the NAS "
+                    f"Media folder {self.base_dir} does not exist. Add the NAS "
                     "share under Settings > System > Storage (usage: Media)."
                 )
+            await self.hass.async_add_executor_job(
+                lambda: os.makedirs(self.media_dir, exist_ok=True)
+            )
             async with ThinkwareClient(self.host) as client:
                 state.model, state.uuid = client.model, client.uuid
                 self._remember_identity(client.model, client.uuid)
