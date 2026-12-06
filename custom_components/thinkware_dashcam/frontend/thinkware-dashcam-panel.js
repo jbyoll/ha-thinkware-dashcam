@@ -456,50 +456,62 @@ class ThinkwareDashcamPanel extends HTMLElement {
     return [last[1], last[2]];
   }
 
+  // Route map: CARTO basemap tiles (OpenStreetMap data) under an SVG route and
+  // position dot. Plain <img> tiles, no map library: the view is fitted to
+  // the clip's route, which is all a 20 s to 1 min clip needs.
   async _makeMap(host, gps) {
     if (!host || !gps.length) {
       if (host) host.hidden = true;
       return null;
     }
     const points = gps.map((p) => [p[1], p[2]]);
-    try {
-      // Loading the Map card's code defines <ha-map> (Leaflet + HA's tiles).
-      if (!customElements.get("ha-map") && window.loadCardHelpers) {
-        const helpers = await window.loadCardHelpers();
-        helpers.createCardElement({ type: "map", entities: [] });
-      }
-      await Promise.race([
-        customElements.whenDefined("ha-map"),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 5000)),
-      ]);
-      const el = document.createElement("ha-map");
-      el.hass = this._hass;
-      el.autoFit = true;
-      el.paths = [{ points: points.map((pt, i) => ({ point: pt, timestamp: new Date(Date.now() + i * 1000) })), color: "#38bdf8" }];
-      host.appendChild(el);
-      // ha-map creates its Leaflet map asynchronously.
-      for (let i = 0; i < 50 && !(el.leafletMap && el.Leaflet); i++) await new Promise((r) => setTimeout(r, 100));
-      if (!el.leafletMap) throw new Error("no leaflet");
-      const L = el.Leaflet;
-      el.leafletMap.fitBounds(L.latLngBounds(points), { padding: [24, 24], maxZoom: 17 });
-      const marker = L.circleMarker(points[0], { radius: 7, color: "#fff", weight: 2, fillColor: "#ef4444", fillOpacity: 1 }).addTo(el.leafletMap);
-      return { move: (pt) => marker.setLatLng(pt) };
-    } catch (_) {
-      return this._svgMap(host, points);
+    const W = host.clientWidth || 360, H = host.clientHeight || 220, TILE = 256;
+    // Web Mercator: lat/lon -> world pixels at zoom z.
+    const px = (lat, lon, z) => {
+      const s = TILE * 2 ** z, r = (lat * Math.PI) / 180;
+      return [((lon + 180) / 360) * s, ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * s];
+    };
+    // Highest zoom (max 17) where the route fits with some padding.
+    let z = 17;
+    for (; z > 3; z--) {
+      const xy = points.map((p) => px(p[0], p[1], z));
+      const w = Math.max(...xy.map((q) => q[0])) - Math.min(...xy.map((q) => q[0]));
+      const h = Math.max(...xy.map((q) => q[1])) - Math.min(...xy.map((q) => q[1]));
+      if (w <= W - 60 && h <= H - 60) break;
     }
+    const xy = points.map((p) => px(p[0], p[1], z));
+    const cx = (Math.max(...xy.map((q) => q[0])) + Math.min(...xy.map((q) => q[0]))) / 2;
+    const cy = (Math.max(...xy.map((q) => q[1])) + Math.min(...xy.map((q) => q[1]))) / 2;
+    const left = cx - W / 2, top = cy - H / 2; // world pixel at the map's top-left
+    const dark = this._hass?.themes?.darkMode;
+    const style = dark ? "dark_all" : "rastertiles/voyager";
+    const tiles = [];
+    for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + W) / TILE); tx++) {
+      for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + H) / TILE); ty++) {
+        const n = 2 ** z, wx = ((tx % n) + n) % n, sub = "abcd"[(tx + ty) & 3];
+        tiles.push(
+          `<img src="https://${sub}.basemaps.cartocdn.com/${style}/${z}/${wx}/${ty}.png" alt="" ` +
+            `style="left:${tx * TILE - left}px;top:${ty * TILE - top}px" loading="lazy" referrerpolicy="no-referrer">`
+        );
+      }
+    }
+    const P = (lat, lon) => { const q = px(lat, lon, z); return [q[0] - left, q[1] - top]; };
+    const line = points.map((p) => P(p[0], p[1]).map((v) => v.toFixed(1)).join(",")).join(" ");
+    const [sx, sy] = P(points[0][0], points[0][1]);
+    host.innerHTML = `
+      <div class="tiles">${tiles.join("")}</div>
+      <svg class="overlay-route" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+        <polyline points="${line}"/>
+        <circle class="start" cx="${sx}" cy="${sy}" r="4"/>
+        <circle id="dot" cx="${sx}" cy="${sy}" r="7"/>
+      </svg>
+      <div class="attrib">© OpenStreetMap contributors © CARTO</div>`;
+    // Tiles unavailable (offline): the route still shows on the plain background.
+    const dot = host.querySelector("#dot");
+    return { move: (pt) => { const [x, y] = P(pt[0], pt[1]); dot.setAttribute("cx", x); dot.setAttribute("cy", y); } };
   }
 
-  // Fallback: the route as a line on a plain background (no map tiles).
-  _svgMap(host, points) {
-    const lats = points.map((p) => p[0]), lons = points.map((p) => p[1]);
-    const [minLa, maxLa, minLo, maxLo] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
-    const k = Math.cos(((minLa + maxLa) / 2) * (Math.PI / 180)); // shrink longitude
-    const w = Math.max((maxLo - minLo) * k, 1e-5), h = Math.max(maxLa - minLa, 1e-5), span = Math.max(w, h);
-    const P = (p) => [10 + (((p[1] - minLo) * k) / span) * 280, 10 + ((maxLa - p[0]) / span) * 180];
-    host.innerHTML = `<svg viewBox="0 0 300 200" class="route"><polyline points="${points.map((p) => P(p).join(",")).join(" ")}"/><circle id="dot" r="6"/></svg>`;
-    const dot = host.querySelector("#dot");
-    return { move: (pt) => { const [x, y] = P(pt); dot.setAttribute("cx", x); dot.setAttribute("cy", y); } };
-  }
+
 
   // Ask HA for a signed URL of the clip, then play it.
   async _loadVideo(clips) {
@@ -609,10 +621,14 @@ const STYLE = `
   .side { display:flex; flex-direction:column; gap:8px; padding:10px; border-left:1px solid var(--divider-color); min-width:0; }
   .side[hidden] { display:none; }
   .map { height:220px; border-radius:8px; overflow:hidden; background:#0f172a; }
-  .map ha-map { display:block; height:100%; }
-  .route { width:100%; height:100%; }
-  .route polyline { fill:none; stroke:#38bdf8; stroke-width:3; stroke-linejoin:round; }
-  .route circle { fill:#ef4444; stroke:#fff; stroke-width:2; }
+  .map { position:relative; }
+  .map .tiles { position:absolute; inset:0; overflow:hidden; }
+  .map .tiles img { position:absolute; width:256px; height:256px; max-width:none; user-select:none; }
+  .overlay-route { position:absolute; inset:0; }
+  .overlay-route polyline { fill:none; stroke:#2563eb; stroke-width:4; stroke-linejoin:round; stroke-linecap:round; opacity:.9; }
+  .overlay-route .start { fill:#fff; stroke:#2563eb; stroke-width:2; }
+  .overlay-route #dot { fill:#ef4444; stroke:#fff; stroke-width:2.5; }
+  .attrib { position:absolute; right:4px; bottom:2px; font-size:9px; color:#475569; background:rgba(255,255,255,.7); padding:0 4px; border-radius:3px; }
   .stats { font-size:13px; color:var(--secondary-text-color); }
   .stats b { color:var(--primary-text-color); font-weight:600; }
   .hot { color:#ef4444 !important; font-weight:600; }
