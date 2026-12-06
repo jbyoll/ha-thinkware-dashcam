@@ -57,4 +57,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) -
 
 
 async def _async_reload(hass: HomeAssistant, entry: ThinkwareConfigEntry) -> None:
+    """Reload after an options change (not after the coordinator saved the uuid)."""
+    coordinator = entry.runtime_data
+    if coordinator.skip_reload:
+        coordinator.skip_reload = False
+        return
     await hass.config_entries.async_reload(entry.entry_id)

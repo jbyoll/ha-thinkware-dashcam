@@ -89,27 +89,44 @@ class ThinkwareConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
-            try:
-                # A session start + device info proves it is a Thinkware cam.
-                async with ThinkwareClient(host) as client:
-                    model, uuid = client.model, client.uuid
-            except ThinkwareError:
-                errors["base"] = "cannot_connect"
+            if err := await _check_media_dir(self.hass, user_input[CONF_MEDIA_DIR]):
+                errors[CONF_MEDIA_DIR] = err
             else:
-                if err := await _check_media_dir(self.hass, user_input[CONF_MEDIA_DIR]):
-                    errors[CONF_MEDIA_DIR] = err
-                else:
-                    await self.async_set_unique_id(uuid or host)
-                    self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-                    data = {**user_input, CONF_HOST: host, "model": model}
-                    return self.async_create_entry(
-                        title=f"Thinkware {model or 'Dash Cam'}", data=data
-                    )
+                try:
+                    # A session start + device info proves it is a Thinkware cam.
+                    async with ThinkwareClient(host) as client:
+                        model, uuid = client.model, client.uuid
+                except ThinkwareError:
+                    # Usually just "the car is away". Offer to add it anyway.
+                    self._pending = {**user_input, CONF_HOST: host}
+                    return await self.async_step_offline()
+                await self.async_set_unique_id(uuid or host)
+                self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+                data = {**user_input, CONF_HOST: host, "model": model}
+                return self.async_create_entry(
+                    title=f"Thinkware {model or 'Dash Cam'}", data=data
+                )
 
         schema = vol.Schema({vol.Required(CONF_HOST): str}).extend(
             _options_schema(user_input or {}).schema
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_offline(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Camera didn't answer: add it anyway, it syncs when the car is home."""
+        host = self._pending[CONF_HOST]
+        if user_input is not None:
+            # The real uuid replaces this on first contact (see coordinator).
+            await self.async_set_unique_id(f"host:{host}")
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(title="Thinkware Dash Cam", data=self._pending)
+        return self.async_show_form(
+            step_id="offline",
+            data_schema=vol.Schema({}),
+            description_placeholders={"host": host},
+        )
 
     @staticmethod
     @callback

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -88,6 +89,7 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         )
         self.state = SyncState()
         self._sync_task: asyncio.Task | None = None
+        self.skip_reload = False  # set when we update the entry ourselves
         # Catalogue, thumbnails and the "already downloaded" ledger.
         self.library = Library(hass, entry.entry_id, self.media_dir)
 
@@ -141,6 +143,31 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
             cam_file.name,
         )
 
+    def _remember_identity(self, model: str | None, uuid: str | None) -> None:
+        """First contact with a camera added while away: save model + uuid."""
+        entry = self.entry
+        updates: dict = {}
+        if model and entry.data.get("model") != model:
+            updates["data"] = {**entry.data, "model": model}
+        if uuid and entry.unique_id != uuid:
+            # Only if no other entry already claims this camera.
+            taken = any(
+                e.unique_id == uuid
+                for e in self.hass.config_entries.async_entries(DOMAIN)
+                if e.entry_id != entry.entry_id
+            )
+            if not taken:
+                updates["unique_id"] = uuid
+        if not updates:
+            return
+        self.skip_reload = True  # our own data change must not restart the sync
+        self.hass.config_entries.async_update_entry(entry, **updates)
+        if model:
+            dev_reg = dr.async_get(self.hass)
+            device = dev_reg.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+            if device:
+                dev_reg.async_update_device(device.id, model=model)
+
     def _push(self) -> None:
         """Send the current state to entities."""
         self.async_set_updated_data(self.state)
@@ -159,6 +186,7 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                 )
             async with ThinkwareClient(self.host) as client:
                 state.model, state.uuid = client.model, client.uuid
+                self._remember_identity(client.model, client.uuid)
                 list_types = {CATEGORIES[c]["type"] for c in self.categories}
                 files = await client.list_files(list_types)
 

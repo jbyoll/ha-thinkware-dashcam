@@ -17,11 +17,12 @@ class ThinkwareEntity(CoordinatorEntity[ThinkwareCoordinator]):
     def __init__(self, coordinator: ThinkwareCoordinator, key: str) -> None:
         super().__init__(coordinator)
         entry = coordinator.entry
-        # unique_id of the entry is the camera's uuid (set by the config flow).
-        self._attr_unique_id = f"{entry.unique_id}_{key}"
+        # Keyed on the entry id, not the camera uuid: a camera added while the
+        # car was away has no uuid until it first connects.
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.unique_id)},
+            identifiers={(DOMAIN, entry.entry_id)},
             manufacturer="Thinkware",
             model=entry.data.get("model") or "Dash cam",
             name=entry.title,

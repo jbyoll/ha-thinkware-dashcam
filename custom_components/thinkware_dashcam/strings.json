@@ -11,6 +11,10 @@
           "channels": "Cameras to download",
           "scan_interval": "Check for the camera every (seconds)"
         }
+      },
+      "offline": {
+        "title": "Camera not reachable",
+        "description": "No answer from the camera at {host}. That's normal while the car is away or the camera's Wi-Fi is off. Add it anyway? It will sync the next time the car is home.\n\nIf the car is home with the ignition on, go back and check the IP address."
       }
     },
     "error": {
