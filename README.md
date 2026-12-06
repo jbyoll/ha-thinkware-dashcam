@@ -1,0 +1,82 @@
+# Thinkware Dash Cam for Home Assistant
+
+Automatically downloads new recordings from a Thinkware dash cam whenever the car
+is home and the camera is on your Wi-Fi, saves them to a folder (e.g. a NAS share)
+and makes them browsable in Home Assistant's **Media** panel.
+
+Tested with a **U1000 Plus** (firmware 1.00.02). Other models that use the
+THINKWARE DASH CAM LINK app (U3000, Q1000, Q200, F70 Pro, ...) speak the same
+protocol and will likely work.
+
+## How it works
+
+The camera joins your home Wi-Fi as a client (the "hotspot" connection set up in
+the Thinkware app). While it is reachable it exposes the same local protocol the
+phone app uses:
+
+| Port | Purpose |
+|------|---------|
+| TCP 7878 | JSON commands (start session, list files, get file) |
+| TCP 8787 | raw file data |
+
+Every *scan interval* the integration checks whether port 7878 answers. When it
+does, it lists the recordings on the SD card, works out which are not yet in the
+destination folder and downloads them, **most important first** (Event/SOS,
+Manual, Parking event, Parking motion, then Continuous) and **newest first** within
+each type. Every file is written as `*.part`, checked against the camera's own
+md5, then renamed into place, so a car driving off mid-download never leaves a
+broken clip.
+
+The client only ever sends a small **read-only allow-list** of commands. Delete,
+format, settings, Wi-Fi and firmware commands are refused in code.
+
+Files are saved as:
+
+```
+<folder>/<Type>/<YYYY-MM-DD>/<original filename>
+/media/dashcam/Event/2026-12-06/EVT_20261206_115250_F.MP4
+```
+
+## Install (HACS)
+
+1. HACS > Integrations > ⋮ > Custom repositories > add
+   `https://github.com/jbyoll/ha-thinkware-dashcam` (type: Integration).
+2. Install **Thinkware Dash Cam**, restart Home Assistant.
+
+## Set up
+
+1. In the Thinkware app, connect the camera to your home Wi-Fi.
+2. Give the camera a **fixed IP** (DHCP reservation) in your router.
+   It must be reachable from Home Assistant on TCP 7878 and 8787.
+3. Create the destination folder. For a NAS: *Settings > System > Storage >
+   Add network storage*, usage **Media**, name e.g. `dashcam`. It appears as
+   `/media/dashcam` and in the Media browser under *My media*.
+4. *Settings > Devices & services > Add integration > Thinkware Dash Cam*, with
+   the car at home. Enter the IP and folder, and pick the types and cameras to sync.
+
+## Entities
+
+| Entity | Meaning |
+|--------|---------|
+| `binary_sensor.*_online` | Camera reachable (car is home) |
+| `sensor.*_sync_status` | offline / idle / syncing / error. Attributes: current file, progress, last error, files on camera |
+| `sensor.*_files_pending` | Files left in the current sync |
+| `sensor.*_last_download` | Time of the last completed download (attribute `path`) |
+| `button.*_sync_now` | Check and sync immediately |
+
+Each finished download also fires the `thinkware_dashcam_file_downloaded` event
+with `path`, `name`, `category`, `channel`, `recorded`, `size` and
+`media_content_id`, for example to send a notification when a new Event clip arrives.
+
+## Notes
+
+* Throughput over Wi-Fi is about 1 MB/s, so syncing every Continuous clip may not
+  finish before the car leaves again. The prioritisation keeps the important clips first.
+* The camera allows one app session at a time. If the phone app is connected, the
+  sync fails and retries on the next poll.
+* Old clips are never deleted from the camera. It overwrites them itself (loop
+  recording). Clean up the destination folder yourself if needed.
+
+## Licence
+
+MIT

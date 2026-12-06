@@ -1,0 +1,74 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Thinkware dash cam",
+        "description": "The camera must be on your home Wi-Fi (car at home) while you add it. Give it a fixed IP in your router. Create the media folder first, e.g. add a NAS share under Settings > System > Storage with usage Media, which appears as /media/<name>.",
+        "data": {
+          "host": "Camera IP address",
+          "media_dir": "Save recordings to (folder)",
+          "categories": "Recording types to download",
+          "channels": "Cameras to download",
+          "scan_interval": "Check for the camera every (seconds)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not talk to the camera on TCP 7878/8787. Is the car home and the camera on Wi-Fi?",
+      "media_dir_missing": "That folder does not exist. Add the network storage first.",
+      "media_dir_not_allowed": "Home Assistant may not write there. Use a folder under /media."
+    },
+    "abort": {
+      "already_configured": "This camera is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "media_dir": "Save recordings to (folder)",
+          "categories": "Recording types to download",
+          "channels": "Cameras to download",
+          "scan_interval": "Check for the camera every (seconds)"
+        }
+      }
+    },
+    "error": {
+      "media_dir_missing": "That folder does not exist. Add the network storage first.",
+      "media_dir_not_allowed": "Home Assistant may not write there. Use a folder under /media."
+    }
+  },
+  "selector": {
+    "categories": {
+      "options": {
+        "event": "Event (impact while driving)",
+        "sos": "SOS",
+        "manual": "Manual (button press)",
+        "parking": "Parking event (impact while parked)",
+        "motion": "Parking motion / timelapse",
+        "continuous": "Continuous driving"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": { "name": "Online" }
+    },
+    "button": {
+      "sync_now": { "name": "Sync now" }
+    },
+    "sensor": {
+      "sync_status": {
+        "name": "Sync status",
+        "state": {
+          "offline": "Offline",
+          "idle": "Idle",
+          "syncing": "Syncing",
+          "error": "Error"
+        }
+      },
+      "pending": { "name": "Files pending" },
+      "last_download": { "name": "Last download" }
+    }
+  }
+}

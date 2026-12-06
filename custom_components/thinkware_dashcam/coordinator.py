@@ -1,0 +1,248 @@
+"""Polls for the dash cam and syncs new recordings when it is reachable."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .api import CamFile, ThinkwareClient, ThinkwareError, probe
+from .const import (
+    CATEGORIES,
+    CONF_CATEGORIES,
+    CONF_CHANNELS,
+    CONF_HOST,
+    CONF_MEDIA_DIR,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_CATEGORIES,
+    DEFAULT_CHANNELS,
+    DEFAULT_MEDIA_DIR,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    EVENT_FILE_DOWNLOADED,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# Status values shown by the "sync status" sensor.
+STATUS_OFFLINE = "offline"
+STATUS_IDLE = "idle"
+STATUS_SYNCING = "syncing"
+STATUS_ERROR = "error"
+
+
+@dataclass
+class SyncState:
+    """Everything the entities display. Replaced in place, then pushed."""
+
+    online: bool = False
+    status: str = STATUS_OFFLINE
+    model: str | None = None
+    uuid: str | None = None
+    pending: int = 0                       # files still to download this run
+    current_file: str | None = None
+    current_progress: int = 0              # percent of the current file
+    last_download: datetime | None = None
+    last_file: str | None = None
+    last_sync_finished: datetime | None = None
+    downloaded_session: int = 0            # files fetched since HA started
+    last_error: str | None = None
+    on_camera: dict[str, int] = field(default_factory=dict)  # counts by category
+
+
+def category_for(cam_file: CamFile) -> str | None:
+    """Map a filename prefix to one of our category keys."""
+    for key, meta in CATEGORIES.items():
+        if cam_file.prefix in meta["prefixes"]:
+            return key
+    return None
+
+
+class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
+    """Checks reachability on a timer; runs a background sync when online."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.entry = entry
+        opts = {**entry.data, **entry.options}
+        self.host: str = opts[CONF_HOST]
+        self.media_dir: str = opts.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR)
+        self.categories: list[str] = opts.get(CONF_CATEGORIES, DEFAULT_CATEGORIES)
+        self.channels: list[str] = opts.get(CONF_CHANNELS, DEFAULT_CHANNELS)
+        interval = int(opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=DOMAIN,
+            update_interval=timedelta(seconds=interval),
+            config_entry=entry,
+        )
+        self.state = SyncState()
+        self._sync_task: asyncio.Task | None = None
+
+    # --- polling -------------------------------------------------------------
+    async def _async_update_data(self) -> SyncState:
+        """Called every scan interval: is the cam home? If so, kick off a sync."""
+        if self.syncing:
+            return self.state  # the running sync owns the connection
+
+        online = await probe(self.host)
+        self.state.online = online
+        if not online:
+            self.state.status = STATUS_OFFLINE
+            return self.state
+
+        if self.state.status == STATUS_OFFLINE:
+            self.state.status = STATUS_IDLE
+        self.start_sync()
+        return self.state
+
+    @property
+    def syncing(self) -> bool:
+        return self._sync_task is not None and not self._sync_task.done()
+
+    def start_sync(self) -> None:
+        """Start a background sync unless one is already running."""
+        if self.syncing:
+            return
+        self._sync_task = self.entry.async_create_background_task(
+            self.hass, self._async_sync(), f"{DOMAIN} sync {self.host}"
+        )
+
+    async def async_shutdown(self) -> None:
+        """Cancel any running sync when the entry unloads."""
+        if self._sync_task and not self._sync_task.done():
+            self._sync_task.cancel()
+            try:
+                await self._sync_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        await super().async_shutdown()
+
+    # --- sync ----------------------------------------------------------------
+    def _dest_path(self, cam_file: CamFile, category: str) -> str:
+        """NAS layout: <media_dir>/<Category>/<YYYY-MM-DD>/<original name>."""
+        return os.path.join(
+            self.media_dir,
+            CATEGORIES[category]["folder"],
+            cam_file.recorded.strftime("%Y-%m-%d"),
+            cam_file.name,
+        )
+
+    def _push(self) -> None:
+        """Send the current state to entities."""
+        self.async_set_updated_data(self.state)
+
+    async def _async_sync(self) -> None:
+        """Connect, list wanted files, download every one not yet on the NAS."""
+        state = self.state
+        state.status = STATUS_SYNCING
+        state.last_error = None
+        self._push()
+        try:
+            if not await self.hass.async_add_executor_job(os.path.isdir, self.media_dir):
+                raise ThinkwareError(
+                    f"Media folder {self.media_dir} does not exist. Add the NAS "
+                    "share under Settings > System > Storage (usage: Media)."
+                )
+            async with ThinkwareClient(self.host) as client:
+                state.model, state.uuid = client.model, client.uuid
+                list_types = {CATEGORIES[c]["type"] for c in self.categories}
+                files = await client.list_files(list_types)
+
+                # Keep wanted categories/channels; count what is on the card.
+                wanted: list[tuple[CamFile, str]] = []
+                counts: dict[str, int] = {}
+                for cam_file in files:
+                    cat = category_for(cam_file)
+                    if cat is None:
+                        continue
+                    counts[cat] = counts.get(cat, 0) + 1
+                    if cat in self.categories and cam_file.channel in self.channels:
+                        wanted.append((cam_file, cat))
+                state.on_camera = counts
+
+                # Skip anything already on the NAS (filename is unique per clip).
+                def missing() -> list[tuple[CamFile, str, str]]:
+                    out = []
+                    for cam_file, cat in wanted:
+                        dest = self._dest_path(cam_file, cat)
+                        if not os.path.exists(dest):
+                            out.append((cam_file, cat, dest))
+                    return out
+
+                todo = await self.hass.async_add_executor_job(missing)
+                # Most important category first, newest clip first within it,
+                # so a short stay at home still captures the latest incidents.
+                todo.sort(
+                    key=lambda t: (
+                        CATEGORIES[t[1]]["priority"],
+                        -t[0].recorded.timestamp(),
+                        t[0].name,
+                    )
+                )
+                state.pending = len(todo)
+                self._push()
+                _LOGGER.info("Thinkware sync: %d new file(s) to download", len(todo))
+
+                for cam_file, cat, dest in todo:
+                    state.current_file = cam_file.name
+                    state.current_progress = 0
+                    self._push()
+
+                    def progress(done: int, total: int) -> None:
+                        pct = int(done * 100 / total) if total else 100
+                        # Only push on whole-10% steps to avoid state spam.
+                        if pct // 10 != state.current_progress // 10:
+                            state.current_progress = pct
+                            self._push()
+
+                    size = await client.download(
+                        cam_file, dest, self.hass.async_add_executor_job, progress
+                    )
+                    state.pending -= 1
+                    state.downloaded_session += 1
+                    state.last_download = dt_util.utcnow()
+                    state.last_file = dest
+                    self.hass.bus.async_fire(
+                        EVENT_FILE_DOWNLOADED,
+                        {
+                            "path": dest,
+                            "name": cam_file.name,
+                            "category": cat,
+                            "channel": cam_file.channel,
+                            "recorded": cam_file.recorded.isoformat(),
+                            "size": size,
+                            "media_content_id": self._media_content_id(dest),
+                        },
+                    )
+                    self._push()
+
+            state.status = STATUS_IDLE
+            state.last_sync_finished = dt_util.utcnow()
+        except asyncio.CancelledError:
+            state.status = STATUS_IDLE
+            raise
+        except (ThinkwareError, OSError) as err:
+            # Most often the car has driven off mid-sync; next poll retries.
+            _LOGGER.warning("Thinkware sync stopped: %s", err)
+            state.last_error = str(err)
+            state.online = await probe(self.host)
+            state.status = STATUS_ERROR if state.online else STATUS_OFFLINE
+        finally:
+            state.current_file = None
+            state.current_progress = 0
+            self._push()
+
+    @staticmethod
+    def _media_content_id(path: str) -> str | None:
+        """media-source id for files under /media (the default media dir)."""
+        if path.startswith("/media/"):
+            return "media-source://media_source/local/" + path[len("/media/"):]
+        return None

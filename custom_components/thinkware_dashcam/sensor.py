@@ -1,0 +1,89 @@
+"""Sync status, queue length and last-download sensors."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from . import ThinkwareConfigEntry
+from .coordinator import (
+    STATUS_ERROR,
+    STATUS_IDLE,
+    STATUS_OFFLINE,
+    STATUS_SYNCING,
+    SyncState,
+)
+from .entity import ThinkwareEntity
+
+
+@dataclass(frozen=True, kw_only=True)
+class ThinkwareSensorDescription(SensorEntityDescription):
+    """Adds getters for the value and extra attributes."""
+
+    value: Callable[[SyncState], Any]
+    attrs: Callable[[SyncState], dict[str, Any]] = lambda s: {}
+
+
+SENSORS: tuple[ThinkwareSensorDescription, ...] = (
+    ThinkwareSensorDescription(
+        key="sync_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=[STATUS_OFFLINE, STATUS_IDLE, STATUS_SYNCING, STATUS_ERROR],
+        value=lambda s: s.status,
+        attrs=lambda s: {
+            "current_file": s.current_file,
+            "current_progress": s.current_progress,
+            "last_error": s.last_error,
+            "last_sync_finished": s.last_sync_finished,
+            "downloaded_since_restart": s.downloaded_session,
+            "files_on_camera": s.on_camera,
+        },
+    ),
+    ThinkwareSensorDescription(
+        key="pending",
+        native_unit_of_measurement="files",
+        value=lambda s: s.pending,
+    ),
+    ThinkwareSensorDescription(
+        key="last_download",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda s: s.last_download,
+        attrs=lambda s: {"path": s.last_file},
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ThinkwareConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator = entry.runtime_data
+    async_add_entities(ThinkwareSensor(coordinator, d) for d in SENSORS)
+
+
+class ThinkwareSensor(ThinkwareEntity, SensorEntity):
+    """Generic sensor driven by a description."""
+
+    entity_description: ThinkwareSensorDescription
+
+    def __init__(self, coordinator, description: ThinkwareSensorDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self):
+        return self.entity_description.value(self.coordinator.state)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.entity_description.attrs(self.coordinator.state)

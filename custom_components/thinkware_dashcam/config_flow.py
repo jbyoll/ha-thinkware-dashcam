@@ -1,0 +1,137 @@
+"""Config + options flow: camera IP, where to save, what to sync."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import selector
+
+from .api import ThinkwareClient, ThinkwareError
+from .const import (
+    CATEGORIES,
+    CHANNELS,
+    CONF_CATEGORIES,
+    CONF_CHANNELS,
+    CONF_HOST,
+    CONF_MEDIA_DIR,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_CATEGORIES,
+    DEFAULT_CHANNELS,
+    DEFAULT_MEDIA_DIR,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+)
+
+
+def _options_schema(defaults: dict[str, Any]) -> vol.Schema:
+    """Fields shared by the initial setup and the options dialog."""
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_MEDIA_DIR, default=defaults.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR)
+            ): str,
+            vol.Required(
+                CONF_CATEGORIES,
+                default=defaults.get(CONF_CATEGORIES, DEFAULT_CATEGORIES),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(CATEGORIES),
+                    multiple=True,
+                    translation_key=CONF_CATEGORIES,
+                )
+            ),
+            vol.Required(
+                CONF_CHANNELS, default=defaults.get(CONF_CHANNELS, DEFAULT_CHANNELS)
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=k, label=v)
+                        for k, v in CHANNELS.items()
+                    ],
+                    multiple=True,
+                )
+            ),
+            vol.Required(
+                CONF_SCAN_INTERVAL,
+                default=defaults.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+            ): vol.All(vol.Coerce(int), vol.Range(min=30, max=3600)),
+        }
+    )
+
+
+async def _check_media_dir(hass: HomeAssistant, path: str) -> str | None:
+    """Return an error key if HA may not or cannot write to ``path``."""
+    if not os.path.isabs(path) or not hass.config.is_allowed_path(path):
+        return "media_dir_not_allowed"
+    if not await hass.async_add_executor_job(os.path.isdir, path):
+        return "media_dir_missing"
+    return None
+
+
+class ThinkwareConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Add a camera: needs it to be reachable once (car at home)."""
+
+    VERSION = 1
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            try:
+                # A session start + device info proves it is a Thinkware cam.
+                async with ThinkwareClient(host) as client:
+                    model, uuid = client.model, client.uuid
+            except ThinkwareError:
+                errors["base"] = "cannot_connect"
+            else:
+                if err := await _check_media_dir(self.hass, user_input[CONF_MEDIA_DIR]):
+                    errors[CONF_MEDIA_DIR] = err
+                else:
+                    await self.async_set_unique_id(uuid or host)
+                    self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+                    data = {**user_input, CONF_HOST: host, "model": model}
+                    return self.async_create_entry(
+                        title=f"Thinkware {model or 'Dash Cam'}", data=data
+                    )
+
+        schema = vol.Schema({vol.Required(CONF_HOST): str}).extend(
+            _options_schema(user_input or {}).schema
+        )
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return ThinkwareOptionsFlow()
+
+
+class ThinkwareOptionsFlow(OptionsFlow):
+    """Change folder, categories, channels and poll interval later."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        current = {**self.config_entry.data, **self.config_entry.options}
+        if user_input is not None:
+            if err := await _check_media_dir(self.hass, user_input[CONF_MEDIA_DIR]):
+                errors[CONF_MEDIA_DIR] = err
+            else:
+                return self.async_create_entry(data=user_input)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=_options_schema(user_input or current),
+            errors=errors,
+        )
