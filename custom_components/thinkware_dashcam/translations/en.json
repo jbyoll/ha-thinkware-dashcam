@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Thinkware Dash Cam Sync",
-        "description": "The camera must be on your home Wi-Fi (car at home) while you add it. Give it a fixed IP in your router. Create the media folder first, e.g. add a NAS share under Settings > System > Storage with usage Media, which appears as /media/<name>.",
+        "description": "The camera must be on your home Wi-Fi (car at home) while you add it. Give it a fixed IP in your router. Create the media folder first, e.g. add a NAS share under Settings > System > Storage with usage Media, which appears as /media/dashcam (the name you gave it).",
         "data": {
           "host": "Camera IP address",
           "media_dir": "Save recordings to (folder)",
