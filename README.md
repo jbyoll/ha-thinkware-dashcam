@@ -8,11 +8,13 @@
 
 Automatically downloads new recordings from a Thinkware dash cam whenever the car
 is home and the camera is on your Wi-Fi, saves them to a folder (e.g. a NAS share)
-and makes them browsable in Home Assistant's **Media** panel.
+and makes them browsable in Home Assistant's **Media** panel and on its own
+**Dash Cam** page. Everything stays on your network: no Thinkware cloud or account.
 
-Tested with a **U1000 Plus** (firmware 1.00.02). Other models that use the
-THINKWARE DASH CAM LINK app (U3000, Q1000, Q200, F70 Pro, ...) speak the same
-protocol and will likely work.
+Tested with a **U1000 Plus** (firmware 1.00.02) on Home Assistant 2026.12, which
+is also the minimum version. Other models that use the THINKWARE DASH CAM LINK
+app (U3000, Q1000, Q200, F70 Pro, ...) use the same app protocol and may work, but
+are untested; camera settings are only enabled for the U1000 Plus.
 
 ## How it works
 
@@ -31,7 +33,8 @@ destination folder and downloads them, **most important first** (Event/SOS,
 Manual, Parking event, Parking motion, then Continuous) and **newest first** within
 each type. Every file is written as `*.part`, checked against the camera's own
 md5, then renamed into place, so a car driving off mid-download never leaves a
-broken clip.
+broken clip. The partial file is kept and the download resumes where it stopped
+the next time the car is home.
 
 The client only ever sends a small **allow-list** of commands. Delete, format,
 reset, record, Wi-Fi and firmware commands are refused in code; the only write
@@ -76,16 +79,26 @@ camera (Front/Rear) and period; click a clip to play it, switch between the
 Front and Rear views, step through clips with the arrow keys, or download it.
 
 **GPS and G-force.** Thinkware clips carry the camera's GPS (once a second) and
-G-sensor (10 times a second). The player shows the route on a map with a
-marker that follows the video, plus a speed and G-force graph with the impact
-moment marked. Click the graph to jump. Cards show top speed and peak G.
-The map is Home Assistant's own map (same tiles and theme as the Map card).
+G-sensor (10 times a second). The player shows the route on a map with a dot
+that follows the video, plus a speed and G-force graph. Click the graph to jump.
+
+* **G-force** is the car's own acceleration (braking, accelerating, cornering),
+  averaged over a second so road vibration doesn't count.
+* **Knocks** are short sharp jolts such as a door shutting or a pothole, shown as
+  separate bars. These are usually what makes the camera save an Event clip.
+* **Braking** is worked out from the GPS speed, as an independent check.
+
+Cards show top speed, G-force and knocks when they are notable. The map is Home
+Assistant's own map (same tiles and theme as the Map card); the moving dot uses
+an internal part of that map, so if a future Home Assistant release changes it
+you still get the route, just without the dot.
 
 Thumbnails are made with ffmpeg (built into Home Assistant) and kept in a
 hidden `.thumbs` folder next to the clips.
 
-> Browsers other than Safari usually can't play H.265/HEVC video. If a clip
-> won't play, use **Download** and open it in VLC.
+> Clips are H.265/HEVC. Safari plays them, and Chrome / Edge do when the
+> computer has hardware HEVC decoding (most recent PCs and Macs). If a clip won't
+> play, use **Download** and open it in VLC.
 
 ## Camera settings
 
@@ -117,6 +130,7 @@ settings file changes. Supported model: U1000 Plus.
 | `sensor.*_last_download` | Time of the last completed download (attribute `path`) |
 | `button.*_sync_now` | Check and sync immediately |
 | `event.*_new_clip` | Fires for every downloaded file (event type = clip type), so downloads show in the logbook and can trigger automations |
+| `select.*` / `switch.*` (Configuration) | Camera settings, see *Camera settings* |
 
 Each finished download also fires the `thinkware_dashcam_file_downloaded` event
 with `path`, `name`, `category`, `channel`, `recorded`, `size` and
@@ -126,8 +140,8 @@ with `path`, `name`, `category`, `channel`, `recorded`, `size` and
 
 * Throughput over Wi-Fi is about 1 MB/s, so syncing every Continuous clip may not
   finish before the car leaves again. The prioritisation keeps the important clips first.
-* The camera allows one app session at a time. If the phone app is connected, the
-  sync fails and retries on the next poll.
+* The camera serves one app session at a time. While the phone app is connected
+  the sync can't connect; it retries on the next poll.
 * Old clips are never deleted from the camera. It overwrites them itself (loop
   recording). Clean up the destination folder yourself if needed: the integration
   remembers what it has downloaded, so deleted clips are not downloaded again.

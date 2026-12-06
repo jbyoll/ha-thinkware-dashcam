@@ -129,7 +129,7 @@ def banner() -> Image.Image:
     d.text((476, 215), "Thinkware", font=font(84), fill=WHITE)
     d.text((476, 305), "Dash Cam Sync", font=font(84), fill=WHITE)
     d.text((480, 430), "Saves new clips to your NAS when the car gets home.", font=font(28, False), fill=(203, 213, 225))
-    d.text((480, 470), "Local Wi-Fi only · no cloud · read-only", font=font(28, False), fill=(148, 163, 184))
+    d.text((480, 470), "Local Wi-Fi only · no cloud · no account", font=font(28, False), fill=(148, 163, 184))
     d.text((480, 540), "Unofficial · not affiliated with Thinkware", font=font(22, False), fill=(100, 116, 139))
     return im.convert("RGB")
 
