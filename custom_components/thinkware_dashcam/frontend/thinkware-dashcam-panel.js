@@ -464,7 +464,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
     return [last[1], last[2]];
   }
 
-  // Route map: CARTO basemap tiles (OpenStreetMap data) under an SVG route and
+  // Route map: OpenStreetMap tiles (no API key) under an SVG route and
   // position dot. Plain <img> tiles, no map library: the view is fitted to
   // the clip's route, which is all a 20 s to 1 min clip needs.
   async _makeMap(host, gps) {
@@ -491,15 +491,16 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const cx = (Math.max(...xy.map((q) => q[0])) + Math.min(...xy.map((q) => q[0]))) / 2;
     const cy = (Math.max(...xy.map((q) => q[1])) + Math.min(...xy.map((q) => q[1]))) / 2;
     const left = cx - W / 2, top = cy - H / 2; // world pixel at the map's top-left
+    // OSM has no dark style: dark themes get the tiles inverted in CSS.
     const dark = this._hass?.themes?.darkMode;
-    const style = dark ? "dark_all" : "rastertiles/voyager";
     const tiles = [];
     for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + W) / TILE); tx++) {
       for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + H) / TILE); ty++) {
-        const n = 2 ** z, wx = ((tx % n) + n) % n, sub = "abcd"[(tx + ty) & 3];
+        const n = 2 ** z, wx = ((tx % n) + n) % n;
+        // OSM's tile policy asks for the page's Referer, so it is kept.
         tiles.push(
-          `<img src="https://${sub}.basemaps.cartocdn.com/${style}/${z}/${wx}/${ty}.png" alt="" ` +
-            `style="left:${tx * TILE - left}px;top:${ty * TILE - top}px" loading="lazy" referrerpolicy="no-referrer">`
+          `<img src="https://tile.openstreetmap.org/${z}/${wx}/${ty}.png" alt="" ` +
+            `style="left:${tx * TILE - left}px;top:${ty * TILE - top}px" loading="lazy">`
         );
       }
     }
@@ -507,13 +508,13 @@ class ThinkwareDashcamPanel extends HTMLElement {
     const line = points.map((p) => P(p[0], p[1]).map((v) => v.toFixed(1)).join(",")).join(" ");
     const [sx, sy] = P(points[0][0], points[0][1]);
     host.innerHTML = `
-      <div class="tiles">${tiles.join("")}</div>
+      <div class="tiles ${dark ? "dark" : ""}">${tiles.join("")}</div>
       <svg class="overlay-route" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
         <polyline points="${line}"/>
         <circle class="start" cx="${sx}" cy="${sy}" r="4"/>
         <circle id="dot" cx="${sx}" cy="${sy}" r="7"/>
       </svg>
-      <div class="attrib">© OpenStreetMap contributors © CARTO</div>`;
+      <div class="attrib">© OpenStreetMap contributors</div>`;
     // Tiles unavailable (offline): the route still shows on the plain background.
     const dot = host.querySelector("#dot");
     return { move: (pt) => { const [x, y] = P(pt[0], pt[1]); dot.setAttribute("cx", x); dot.setAttribute("cy", y); } };
@@ -632,6 +633,7 @@ const STYLE = `
   .map { position:relative; }
   .map .tiles { position:absolute; inset:0; overflow:hidden; }
   .map .tiles img { position:absolute; width:256px; height:256px; max-width:none; user-select:none; }
+  .map .tiles.dark img { filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); }
   .overlay-route { position:absolute; inset:0; }
   .overlay-route polyline { fill:none; stroke:#2563eb; stroke-width:4; stroke-linejoin:round; stroke-linecap:round; opacity:.9; }
   .overlay-route .start { fill:#fff; stroke:#2563eb; stroke-width:2; }
