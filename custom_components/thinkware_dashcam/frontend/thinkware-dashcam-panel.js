@@ -18,6 +18,8 @@ const CATEGORIES = {
 };
 const CHANNEL_LABEL = { F: "Front", R: "Rear", I: "Interior" };
 const PAGE = 120; // cards rendered per "show more"
+// Version this script was loaded as (module URL ends in ?v=<version>).
+const LOADED_VERSION = new URL(import.meta.url).searchParams.get("v");
 
 // Small helpers ----------------------------------------------------------------
 const esc = (s) =>
@@ -77,6 +79,14 @@ class ThinkwareDashcamPanel extends HTMLElement {
     try {
       this._data = await this._hass.callWS({ type: "thinkware_dashcam/clips", force });
       this._error = null;
+      // The integration was updated but this tab still runs the old panel
+      // (browsers keep it until a reload): reload once to pick up the new one.
+      const v = this._data.version;
+      if (v && LOADED_VERSION && v !== LOADED_VERSION && sessionStorage.getItem("tw_dashcam_reload") !== v) {
+        sessionStorage.setItem("tw_dashcam_reload", v);
+        location.reload();
+        return;
+      }
     } catch (err) {
       this._error = err.message || String(err);
     }

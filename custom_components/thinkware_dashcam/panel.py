@@ -153,7 +153,9 @@ async def ws_clips(
                 channels[ch] = {**info, "thumb": thumb}
             clips.append({**clip, "entry_id": entry.entry_id, "channels": channels})
     clips.sort(key=lambda c: c["recorded"], reverse=True)
-    connection.send_result(msg["id"], {"cameras": cameras, "clips": clips})
+    connection.send_result(
+        msg["id"], {"cameras": cameras, "clips": clips, "version": _version(hass)}
+    )
 
 
 @websocket_api.websocket_command(
