@@ -48,6 +48,18 @@ _FFMPEG_TIMEOUT = 120   # seconds per thumbnail (4K HEVC on a Pi can be slow)
 LEDGER_VERSION = 1
 
 
+def parse_name(name: str) -> dict[str, Any] | None:
+    """Camera filename -> {"prefix", "channel", "recorded"}, or None."""
+    m = _NAME_RE.match(name)
+    if not m:
+        return None
+    try:
+        recorded = datetime.strptime(m["date"] + m["time"], "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+    return {"prefix": m["prefix"], "channel": m["ch"], "recorded": recorded}
+
+
 def category_for_prefix(prefix: str) -> str | None:
     """Filename prefix (EVT, PAK, ...) -> category key, or None."""
     for key, meta in CATEGORIES.items():
@@ -107,6 +119,12 @@ class Library:
         self._ledger_store.async_delay_save(lambda: self.ledger, 10)
         self._cache = None
         self.queue_thumb(path)
+
+    def mark(self, name: str, key: str, value: Any) -> None:
+        """Note something about a downloaded file (e.g. uploaded to OneDrive)."""
+        if name in self.ledger:
+            self.ledger[name][key] = value
+            self._ledger_store.async_delay_save(lambda: self.ledger, 10)
 
     # --- retention -------------------------------------------------------------
     def _purge(self, cutoffs: dict[str, datetime]) -> tuple[int, int]:

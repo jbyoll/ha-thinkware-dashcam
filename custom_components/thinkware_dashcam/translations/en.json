@@ -12,12 +12,16 @@
           "channels": "Cameras to download",
           "scan_interval": "Check for the camera every (seconds)",
           "retention_days": "Delete clips older than (days)",
-          "incident_retention_days": "Delete Event, SOS and Manual clips older than (days)"
+          "incident_retention_days": "Delete Event, SOS and Manual clips older than (days)",
+          "onedrive_entry": "Also copy clips to OneDrive (optional)",
+          "onedrive_categories": "Clip types to copy to OneDrive"
         },
         "data_description": {
           "name": "Shown on the Dash Cam page. Clips go in a folder with this name, e.g. /media/dashcam/Audi.",
           "retention_days": "Counted from when the clip was recorded. 0 keeps clips forever. Default 90 days (about 3 months).",
-          "incident_retention_days": "Crash and button-press clips can be kept longer than everyday footage. 0 keeps them forever (default)."
+          "incident_retention_days": "Crash and button-press clips can be kept longer than everyday footage. 0 keeps them forever (default).",
+          "onedrive_entry": "Pick your OneDrive account. Set it up first under Settings > Devices & services > Add integration > OneDrive. Leave empty to turn this off. Clips are still saved to the folder above.",
+          "onedrive_categories": "Files appear in OneDrive under Apps/Home Assistant/Dash Cam. Continuous clips add several GB a day, so they're best left off."
         }
       },
       "offline": {
@@ -44,11 +48,15 @@
           "channels": "Cameras to download",
           "scan_interval": "Check for the camera every (seconds)",
           "retention_days": "Delete clips older than (days)",
-          "incident_retention_days": "Delete Event, SOS and Manual clips older than (days)"
+          "incident_retention_days": "Delete Event, SOS and Manual clips older than (days)",
+          "onedrive_entry": "Also copy clips to OneDrive (optional)",
+          "onedrive_categories": "Clip types to copy to OneDrive"
         },
         "data_description": {
           "retention_days": "Counted from when the clip was recorded. 0 keeps clips forever. Default 90 days (about 3 months).",
-          "incident_retention_days": "Crash and button-press clips can be kept longer than everyday footage. 0 keeps them forever (default)."
+          "incident_retention_days": "Crash and button-press clips can be kept longer than everyday footage. 0 keeps them forever (default).",
+          "onedrive_entry": "Pick your OneDrive account. Set it up first under Settings > Devices & services > Add integration > OneDrive. Leave empty to turn this off. Clips are still saved to the folder above.",
+          "onedrive_categories": "Files appear in OneDrive under Apps/Home Assistant/Dash Cam. Continuous clips add several GB a day, so they're best left off."
         }
       }
     },
@@ -105,6 +113,9 @@
       },
       "download_speed": {
         "name": "Download speed"
+      },
+      "onedrive_pending": {
+        "name": "OneDrive uploads pending"
       }
     },
     "event": {

@@ -28,11 +28,15 @@ from .const import (
     CONF_HOST,
     CONF_INCIDENT_RETENTION_DAYS,
     CONF_MEDIA_DIR,
+    CONF_NAME,
+    CONF_ONEDRIVE_CATEGORIES,
+    CONF_ONEDRIVE_ENTRY,
     CONF_RETENTION_DAYS,
     CONF_SCAN_INTERVAL,
     DEFAULT_CATEGORIES,
     DEFAULT_CHANNELS,
     DEFAULT_MEDIA_DIR,
+    DEFAULT_ONEDRIVE_CATEGORIES,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     EVENT_FILE_DOWNLOADED,
@@ -41,6 +45,7 @@ from .const import (
     car_dir,
 )
 from .library import Library, media_content_id
+from .uploader import OneDriveUploader
 from .settings import SettingsError
 from .settings import apply as apply_settings
 from .settings import parse as parse_settings
@@ -130,6 +135,17 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         )
         # Catalogue, thumbnails and the "already downloaded" ledger.
         self.library = Library(hass, entry.entry_id, self.media_dir)
+        # Optional off-site copy to OneDrive (None when not set up).
+        self.uploader: OneDriveUploader | None = None
+        if onedrive_entry := opts.get(CONF_ONEDRIVE_ENTRY):
+            self.uploader = OneDriveUploader(
+                hass,
+                self.library,
+                onedrive_entry,
+                opts.get(CONF_ONEDRIVE_CATEGORIES, DEFAULT_ONEDRIVE_CATEGORIES),
+                entry.data.get(CONF_FOLDER) or entry.data.get(CONF_NAME) or entry.title,
+                self._push,
+            )
 
     # --- polling -------------------------------------------------------------
     async def _async_update_data(self) -> SyncState:
@@ -168,6 +184,8 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                 await self._sync_task
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
+        if self.uploader:
+            await self.uploader.async_shutdown()
         await self.library.async_shutdown()
         await super().async_shutdown()
 
@@ -412,6 +430,8 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                     state.last_download = dt_util.utcnow()
                     state.last_file = dest
                     self.library.record_download(cam_file.name, dest, size)
+                    if self.uploader:
+                        self.uploader.kick()  # copy it off-site straight away
                     details = {
                         "path": dest,
                         "name": cam_file.name,

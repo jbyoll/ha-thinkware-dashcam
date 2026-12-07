@@ -14,6 +14,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import DOMAIN, RETENTION_CHECK_HOURS
 from .coordinator import ThinkwareCoordinator
 from .panel import async_register_panel, async_remove_panel, async_setup_api
+from .uploader import RETRY_MINUTES
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -65,6 +66,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) ->
             name="thinkware_dashcam retention",
         )
     )
+    # OneDrive copy: upload what's waiting now, then retry failures regularly.
+    if coordinator.uploader:
+        coordinator.uploader.kick()
+        entry.async_on_unload(
+            async_track_time_interval(
+                hass,
+                coordinator.uploader.kick,
+                timedelta(minutes=RETRY_MINUTES),
+                name="thinkware_dashcam onedrive",
+            )
+        )
     # Options changes (folder, categories...) take effect via a reload.
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True

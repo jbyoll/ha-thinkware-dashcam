@@ -82,13 +82,25 @@ SENSORS: tuple[ThinkwareSensorDescription, ...] = (
 )
 
 
+# Only added when the OneDrive copy is turned on. Reads the uploader, not
+# SyncState, hence its own small class below.
+ONEDRIVE_PENDING = SensorEntityDescription(
+    key="onedrive_pending",
+    native_unit_of_measurement="files",
+    icon="mdi:microsoft-onedrive",
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ThinkwareConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(ThinkwareSensor(coordinator, d) for d in SENSORS)
+    entities: list[SensorEntity] = [ThinkwareSensor(coordinator, d) for d in SENSORS]
+    if coordinator.uploader:
+        entities.append(OneDrivePendingSensor(coordinator, ONEDRIVE_PENDING))
+    async_add_entities(entities)
 
 
 class ThinkwareSensor(ThinkwareEntity, SensorEntity):
@@ -107,3 +119,20 @@ class ThinkwareSensor(ThinkwareEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return self.entity_description.attrs(self.coordinator.state)
+
+
+class OneDrivePendingSensor(ThinkwareEntity, SensorEntity):
+    """Clips still waiting to be copied to OneDrive."""
+
+    def __init__(self, coordinator, description: SensorEntityDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> int:
+        return self.coordinator.uploader.pending
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        up = self.coordinator.uploader
+        return {"last_upload": up.last_upload, "last_error": up.last_error}

@@ -27,6 +27,8 @@ from .const import (
     CONF_INCIDENT_RETENTION_DAYS,
     CONF_MEDIA_DIR,
     CONF_NAME,
+    CONF_ONEDRIVE_CATEGORIES,
+    CONF_ONEDRIVE_ENTRY,
     CONF_RETENTION_DAYS,
     CONF_SCAN_INTERVAL,
     DEFAULT_CATEGORIES,
@@ -34,6 +36,7 @@ from .const import (
     DEFAULT_INCIDENT_RETENTION_DAYS,
     DEFAULT_MEDIA_DIR,
     DEFAULT_NAME,
+    DEFAULT_ONEDRIVE_CATEGORIES,
     DEFAULT_RETENTION_DAYS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -86,6 +89,24 @@ def _options_schema(defaults: dict[str, Any]) -> vol.Schema:
                     CONF_INCIDENT_RETENTION_DAYS, DEFAULT_INCIDENT_RETENTION_DAYS
                 ),
             ): _days_selector(),
+            # Optional off-site copy through HA's OneDrive integration.
+            # Left empty = off (an Optional field with no default).
+            vol.Optional(
+                CONF_ONEDRIVE_ENTRY,
+                description={"suggested_value": defaults.get(CONF_ONEDRIVE_ENTRY)},
+            ): selector.ConfigEntrySelector(
+                selector.ConfigEntrySelectorConfig(integration="onedrive")
+            ),
+            vol.Required(
+                CONF_ONEDRIVE_CATEGORIES,
+                default=defaults.get(CONF_ONEDRIVE_CATEGORIES, DEFAULT_ONEDRIVE_CATEGORIES),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(CATEGORIES),
+                    multiple=True,
+                    translation_key=CONF_CATEGORIES,
+                )
+            ),
         }
     )
 
@@ -218,6 +239,9 @@ class ThinkwareOptionsFlow(OptionsFlow):
             ):
                 errors[CONF_MEDIA_DIR] = "folder_in_use"
             else:
+                # A cleared OneDrive field is left out of the form data; store
+                # None so it overrides a value given during setup.
+                user_input.setdefault(CONF_ONEDRIVE_ENTRY, None)
                 return self.async_create_entry(data=user_input)
         return self.async_show_form(
             step_id="init",

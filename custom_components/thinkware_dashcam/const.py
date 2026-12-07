@@ -14,6 +14,8 @@ CONF_NAME = "name"                    # car name, e.g. "Audi" (entry title)
 CONF_FOLDER = "folder"                # this car's subfolder of media_dir
 CONF_RETENTION_DAYS = "retention_days"                    # delete clips older than this
 CONF_INCIDENT_RETENTION_DAYS = "incident_retention_days"  # same, Event/SOS/Manual
+CONF_ONEDRIVE_ENTRY = "onedrive_entry"            # OneDrive config entry to copy to
+CONF_ONEDRIVE_CATEGORIES = "onedrive_categories"  # which clip types to copy
 
 DEFAULT_NAME = "Car"
 
@@ -29,6 +31,11 @@ DEFAULT_INCIDENT_RETENTION_DAYS = 0
 MAX_RETENTION_DAYS = 3650
 INCIDENT_CATEGORIES = ("event", "sos", "manual")
 RETENTION_CHECK_HOURS = 6  # how often old clips are looked for
+
+# --- OneDrive copy (optional) ------------------------------------------------
+# Uses HA's OneDrive integration; files land in Apps/Home Assistant/<root>/.
+ONEDRIVE_ROOT = "Dash Cam"
+DEFAULT_ONEDRIVE_CATEGORIES = list(INCIDENT_CATEGORIES)
 
 # --- Camera protocol (Ambarella-style JSON over TCP) -------------------------
 CMD_PORT = 7878    # JSON command socket

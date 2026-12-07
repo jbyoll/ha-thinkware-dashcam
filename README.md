@@ -88,6 +88,29 @@ after each sync and every 6 hours, and removes each clip's thumbnail and
 telemetry too. Clips on the camera that are already older than the retention
 period are not downloaded.
 
+### Copy clips to OneDrive (optional)
+
+No NAS, or want an off-site copy? Clips can also be copied to OneDrive using
+Home Assistant's own [OneDrive integration](https://www.home-assistant.io/integrations/onedrive/).
+
+1. *Settings > Devices & services > Add integration > OneDrive* and sign in.
+2. On this integration, *Configure*: pick the OneDrive account under
+   **Also copy clips to OneDrive**, and choose the clip types to copy
+   (Event, SOS and Manual by default).
+
+Clips are always saved to the local folder first, so the Dash Cam page keeps
+working. Without a NAS, point the folder at HA's own disk (e.g. `/media/dashcam`)
+and let the retention setting stop it filling up. Each clip is uploaded once, newest and
+most important first, to `Apps/Home Assistant/Dash Cam/<car>/<type>/<date>/` in
+your OneDrive. Clips already in the folder when you turn it on are uploaded too.
+If OneDrive can't be reached the upload waits and retries every 15 minutes.
+The **OneDrive uploads pending** sensor shows the queue.
+
+Limits: HA's OneDrive integration takes files up to 250 MB, and larger clips
+are skipped (with a warning in the log). Continuous footage is several GB a
+day, so copying it uses a lot of upload bandwidth and OneDrive space. Clips
+deleted locally by retention are **not** deleted from OneDrive.
+
 ## Dash Cam panel
 
 A **Dash Cam** page is added to the sidebar: a catalogue of every downloaded
