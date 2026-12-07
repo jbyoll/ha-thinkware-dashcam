@@ -16,3 +16,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: home-assistant/actions/hassfest@master
+      # HACS rejects new submissions on brand-image warnings; do the same here.
+      - name: Brand images
+        run: |
+          python3 -m pip install -q pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import glob, sys
+          bad = []
+          for f in glob.glob("custom_components/*/brand/*.png"):
+              w, h = Image.open(f).size
+              two = "@2x" in f
+              if "logo" in f:
+                  lo, hi = (256, 512) if two else (128, 256)
+                  if not lo <= min(w, h) <= hi: bad.append(f"{f}: {w}x{h}")
+              elif (w, h) != ((512, 512) if two else (256, 256)):
+                  bad.append(f"{f}: {w}x{h}")
+          print("
+".join(bad) or "brand images OK"); sys.exit(1 if bad else 0)
+          PY

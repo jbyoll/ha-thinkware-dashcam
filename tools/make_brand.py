@@ -105,7 +105,14 @@ def draw_logo(h: int, body, text) -> Image.Image:
     dd.text((x0, int(H * 0.50)), word, font=f, fill=text, anchor="ls")
     dd.text((x0 + int(H * 0.01), int(H * 0.60)), sub, font=f2, fill=text + (190,), anchor="lt")
     im = im.resize((W // SS, h), Image.LANCZOS)
-    return im.crop(im.getbbox())
+    im = im.crop(im.getbbox())
+    # Home Assistant requires the logo's shortest side to be at least 128 px
+    # (256 px for @2x); trimming can take it just under, so pad back up.
+    if im.height < h:
+        padded = Image.new("RGBA", (im.width, h), (0, 0, 0, 0))
+        padded.alpha_composite(im, (0, (h - im.height) // 2))
+        im = padded
+    return im
 
 
 def banner() -> Image.Image:
