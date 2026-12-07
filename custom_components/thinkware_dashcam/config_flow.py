@@ -24,15 +24,20 @@ from .const import (
     CONF_CHANNELS,
     CONF_FOLDER,
     CONF_HOST,
+    CONF_INCIDENT_RETENTION_DAYS,
     CONF_MEDIA_DIR,
     CONF_NAME,
+    CONF_RETENTION_DAYS,
     CONF_SCAN_INTERVAL,
     DEFAULT_CATEGORIES,
     DEFAULT_CHANNELS,
+    DEFAULT_INCIDENT_RETENTION_DAYS,
     DEFAULT_MEDIA_DIR,
     DEFAULT_NAME,
+    DEFAULT_RETENTION_DAYS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    MAX_RETENTION_DAYS,
     car_dir,
     folder_for,
 )
@@ -70,7 +75,34 @@ def _options_schema(defaults: dict[str, Any]) -> vol.Schema:
                 CONF_SCAN_INTERVAL,
                 default=defaults.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
             ): vol.All(vol.Coerce(int), vol.Range(min=30, max=3600)),
+            # Retention: days to keep clips on the NAS (0 = keep forever).
+            vol.Required(
+                CONF_RETENTION_DAYS,
+                default=defaults.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
+            ): _days_selector(),
+            vol.Required(
+                CONF_INCIDENT_RETENTION_DAYS,
+                default=defaults.get(
+                    CONF_INCIDENT_RETENTION_DAYS, DEFAULT_INCIDENT_RETENTION_DAYS
+                ),
+            ): _days_selector(),
         }
+    )
+
+
+def _days_selector() -> vol.All:
+    """A whole number of days, 0 to MAX_RETENTION_DAYS, typed into a box."""
+    return vol.All(
+        selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0,
+                max=MAX_RETENTION_DAYS,
+                step=1,
+                mode=selector.NumberSelectorMode.BOX,
+                unit_of_measurement="days",
+            )
+        ),
+        vol.Coerce(int),
     )
 
 

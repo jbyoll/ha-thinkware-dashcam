@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import DOMAIN, RETENTION_CHECK_HOURS
 from .coordinator import ThinkwareCoordinator
 from .panel import async_register_panel, async_remove_panel, async_setup_api
 
@@ -49,6 +52,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) ->
     # sets the car's last GPS position.
     entry.async_create_background_task(
         hass, coordinator.library.async_clips(force=True), "thinkware_dashcam index"
+    )
+    # Retention: delete clips past their keep period now and every few hours.
+    entry.async_create_background_task(
+        hass, coordinator.async_purge_old_clips(), "thinkware_dashcam retention"
+    )
+    entry.async_on_unload(
+        async_track_time_interval(
+            hass,
+            coordinator.async_purge_old_clips,
+            timedelta(hours=RETENTION_CHECK_HOURS),
+            name="thinkware_dashcam retention",
+        )
     )
     # Options changes (folder, categories...) take effect via a reload.
     entry.async_on_unload(entry.add_update_listener(_async_reload))

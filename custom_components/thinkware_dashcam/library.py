@@ -7,6 +7,8 @@
   telemetry is saved next to it as ``<clip>.json`` (see telemetry.py).
 * The ledger remembers every file ever downloaded, so a clip you delete from
   the NAS is not downloaded again while it is still on the camera.
+* ``Library.async_purge()`` deletes clips older than the retention period,
+  with their thumbnail and telemetry, then any day folder left empty.
 """
 
 from __future__ import annotations
@@ -105,6 +107,65 @@ class Library:
         self._ledger_store.async_delay_save(lambda: self.ledger, 10)
         self._cache = None
         self.queue_thumb(path)
+
+    # --- retention -------------------------------------------------------------
+    def _purge(self, cutoffs: dict[str, datetime]) -> tuple[int, int]:
+        """Delete clips recorded before their category's cutoff (executor).
+
+        Only files named like camera recordings, inside this car's category
+        folders, are touched. Returns (files deleted, bytes freed).
+        """
+        deleted = freed = 0
+        for category, cutoff in cutoffs.items():
+            top = os.path.join(self.media_dir, CATEGORIES[category]["folder"])
+            if not os.path.isdir(top):
+                continue
+            # Bottom-up so day folders emptied here can be removed after.
+            for root, dirs, names in os.walk(top, topdown=False):
+                for name in names:
+                    m = _NAME_RE.match(name)
+                    if not m or category_for_prefix(m["prefix"]) != category:
+                        continue
+                    try:
+                        recorded = datetime.strptime(m["date"] + m["time"], "%Y%m%d%H%M%S")
+                    except ValueError:
+                        continue
+                    if recorded >= cutoff:
+                        continue
+                    path = os.path.join(root, name)
+                    try:
+                        size = os.path.getsize(path)
+                        os.remove(path)
+                    except OSError as exc:
+                        _LOGGER.debug("Could not delete %s: %s", path, exc)
+                        continue
+                    deleted += 1
+                    freed += size
+                    # Its thumbnail and telemetry go too.
+                    _remove_quietly(os.path.join(self.thumb_dir, _thumb_name(name)))
+                    _remove_quietly(os.path.join(self.thumb_dir, _meta_name(name)))
+                    self._summaries.pop(name, None)
+                # Remove empty day folders, never the category folder itself.
+                if root != top:
+                    try:
+                        os.rmdir(root)  # fails (and is ignored) unless empty
+                    except OSError:
+                        pass
+        return deleted, freed
+
+    async def async_purge(self, cutoffs: dict[str, datetime]) -> int:
+        """Delete expired clips; keeps their ledger entries so they are not
+        downloaded again while still on the camera. Returns files deleted."""
+        if not cutoffs:
+            return 0
+        deleted, freed = await self.hass.async_add_executor_job(self._purge, cutoffs)
+        if deleted:
+            _LOGGER.info(
+                "Retention: deleted %d old file(s) from %s (%.1f GB freed)",
+                deleted, self.media_dir, freed / 1e9,
+            )  # fmt: skip
+            self._cache = None
+        return deleted
 
     # --- catalogue -------------------------------------------------------------
     def _scan(self) -> list[dict[str, Any]]:

@@ -12,11 +12,23 @@ CONF_CHANNELS = "channels"            # list of channel letters to sync (F/R/I)
 CONF_SCAN_INTERVAL = "scan_interval"  # seconds between "is the cam home?" checks
 CONF_NAME = "name"                    # car name, e.g. "Audi" (entry title)
 CONF_FOLDER = "folder"                # this car's subfolder of media_dir
+CONF_RETENTION_DAYS = "retention_days"                    # delete clips older than this
+CONF_INCIDENT_RETENTION_DAYS = "incident_retention_days"  # same, Event/SOS/Manual
 
 DEFAULT_NAME = "Car"
 
 DEFAULT_MEDIA_DIR = "/media/dashcam"
 DEFAULT_SCAN_INTERVAL = 120
+
+# --- Retention ---------------------------------------------------------------
+# Clips older than this many days (by recording time) are deleted from the NAS.
+# 0 means keep forever. Incident clips (Event, SOS, Manual) have their own
+# setting so they can be kept longer than everyday driving and parking footage.
+DEFAULT_RETENTION_DAYS = 90
+DEFAULT_INCIDENT_RETENTION_DAYS = 0
+MAX_RETENTION_DAYS = 3650
+INCIDENT_CATEGORIES = ("event", "sos", "manual")
+RETENTION_CHECK_HOURS = 6  # how often old clips are looked for
 
 # --- Camera protocol (Ambarella-style JSON over TCP) -------------------------
 CMD_PORT = 7878    # JSON command socket

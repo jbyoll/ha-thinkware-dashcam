@@ -26,7 +26,9 @@ from .const import (
     CONF_CHANNELS,
     CONF_FOLDER,
     CONF_HOST,
+    CONF_INCIDENT_RETENTION_DAYS,
     CONF_MEDIA_DIR,
+    CONF_RETENTION_DAYS,
     CONF_SCAN_INTERVAL,
     DEFAULT_CATEGORIES,
     DEFAULT_CHANNELS,
@@ -34,6 +36,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     EVENT_FILE_DOWNLOADED,
+    INCIDENT_CATEGORIES,
     SIGNAL_NEW_CLIP,
     car_dir,
 )
@@ -104,6 +107,12 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         self.categories: list[str] = opts.get(CONF_CATEGORIES, DEFAULT_CATEGORIES)
         self.channels: list[str] = opts.get(CONF_CHANNELS, DEFAULT_CHANNELS)
         interval = int(opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        # Days to keep clips (0 = forever); incident clips have their own value.
+        # Entries set up before v0.8 have no value stored: they keep
+        # everything until the user saves Configure once (which shows the
+        # 90-day default), so an update never deletes footage by itself.
+        self.retention_days = int(opts.get(CONF_RETENTION_DAYS, 0))
+        self.incident_retention_days = int(opts.get(CONF_INCIDENT_RETENTION_DAYS, 0))
         super().__init__(
             hass,
             _LOGGER,
@@ -161,6 +170,32 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                 pass
         await self.library.async_shutdown()
         await super().async_shutdown()
+
+    # --- retention -------------------------------------------------------------
+    def retention_cutoffs(self) -> dict[str, datetime]:
+        """Category -> clips recorded before this are expired.
+
+        Filenames carry the camera's local time, so compare in HA's local
+        time. Categories set to keep forever are left out.
+        """
+        now = dt_util.now().replace(tzinfo=None)
+        cutoffs: dict[str, datetime] = {}
+        for category in CATEGORIES:
+            days = (
+                self.incident_retention_days
+                if category in INCIDENT_CATEGORIES
+                else self.retention_days
+            )
+            if days > 0:
+                cutoffs[category] = now - timedelta(days=days)
+        return cutoffs
+
+    async def async_purge_old_clips(self, _now: Any = None) -> None:
+        """Delete clips past their retention period (timer, setup, after sync)."""
+        try:
+            await self.library.async_purge(self.retention_cutoffs())
+        except OSError as err:  # NAS away: try again next time
+            _LOGGER.warning("Retention clean-up failed: %s", err)
 
     # --- sync ----------------------------------------------------------------
     def _dest_path(self, cam_file: CamFile, category: str) -> str:
@@ -319,10 +354,15 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
 
                 # Skip anything downloaded before (ledger, so clips you delete
                 # from the NAS stay deleted) or already on the NAS.
+                # Clips already past the retention period aren't fetched at all.
+                cutoffs = self.retention_cutoffs()
+
                 def missing() -> list[tuple[CamFile, str, str]]:
                     out = []
                     for cam_file, cat in wanted:
                         if self.library.was_downloaded(cam_file.name):
+                            continue
+                        if cat in cutoffs and cam_file.recorded < cutoffs[cat]:
                             continue
                         dest = self._dest_path(cam_file, cat)
                         if not os.path.exists(dest):
@@ -393,6 +433,7 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
 
             state.status = STATUS_IDLE
             state.last_sync_finished = dt_util.utcnow()
+            await self.async_purge_old_clips()
             state.progress = 100.0 if state.run_total else None
             state.eta = None
         except asyncio.CancelledError:

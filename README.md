@@ -71,6 +71,23 @@ filter.
    Enter a car name, the IP and the folder, and pick the types and cameras to
    sync. If the car is away, choose to add it anyway: it syncs when it is next home.
 
+### How long clips are kept
+
+Clips are deleted from the destination folder once they are older than the
+retention period, counted from when they were recorded. Change it any time
+under *Configure* on the integration.
+
+| Setting | Default | Applies to |
+|---|---|---|
+| Delete clips older than (days) | 90 (about 3 months) | Continuous, Parking event, Parking motion |
+| Delete Event, SOS and Manual clips older than (days) | 0 = keep forever | Event, SOS, Manual |
+
+Set either to `0` to keep those clips forever. If you set the integration up
+before v0.8.0, nothing is deleted until you open *Configure* and save once. The clean-up runs at start-up,
+after each sync and every 6 hours, and removes each clip's thumbnail and
+telemetry too. Clips on the camera that are already older than the retention
+period are not downloaded.
+
 ## Dash Cam panel
 
 A **Dash Cam** page is added to the sidebar: a catalogue of every downloaded
@@ -143,8 +160,9 @@ with `path`, `name`, `category`, `channel`, `recorded`, `size` and
 * The camera serves one app session at a time. While the phone app is connected
   the sync can't connect; it retries on the next poll.
 * Old clips are never deleted from the camera. It overwrites them itself (loop
-  recording). Clean up the destination folder yourself if needed: the integration
-  remembers what it has downloaded, so deleted clips are not downloaded again.
+  recording). On the NAS, old clips are removed by the retention setting above.
+  The integration remembers what it has downloaded, so clips deleted by retention
+  or by hand are not downloaded again.
 
 ## Licence
 
