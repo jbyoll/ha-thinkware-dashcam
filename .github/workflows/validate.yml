@@ -32,6 +32,5 @@ jobs:
                   if not lo <= min(w, h) <= hi: bad.append(f"{f}: {w}x{h}")
               elif (w, h) != ((512, 512) if two else (256, 256)):
                   bad.append(f"{f}: {w}x{h}")
-          print("
-".join(bad) or "brand images OK"); sys.exit(1 if bad else 0)
+          print(chr(10).join(bad) or "brand images OK"); sys.exit(1 if bad else 0)
           PY
