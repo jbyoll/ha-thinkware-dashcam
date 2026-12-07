@@ -264,13 +264,19 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
             100 * (state.run_done + run.current_fraction) / state.run_total
         )
         speed = run.bytes_per_second
-        state.speed = round(speed / 1e6, 1) if speed else None
+        if speed:
+            mbps = round(speed / 1e6, 1)
+            # Ignore +/-0.1 MB/s jitter.
+            if state.speed is None or abs(mbps - state.speed) >= 0.2:
+                state.speed = mbps
         remaining = run.remaining_bytes(state.pending)
         if speed and remaining is not None:
-            eta = dt_util.utcnow() + timedelta(seconds=remaining / speed)
-            eta = eta.replace(second=0, microsecond=0)
-            # Only move the estimate when it shifts by 5 min or more.
-            if state.eta is None or abs((eta - state.eta).total_seconds()) >= 300:
+            left = remaining / speed
+            eta = (dt_util.utcnow() + timedelta(seconds=left)).replace(second=0, microsecond=0)
+            # Front (~70 MB) and rear (~20 MB) clips alternate, so the raw
+            # estimate wobbles: only move it by 5 min or 5 % of the time left.
+            threshold = max(300, 0.05 * left)
+            if state.eta is None or abs((eta - state.eta).total_seconds()) >= threshold:
                 state.eta = eta
 
     def _push(self) -> None:
@@ -438,7 +444,11 @@ class _RunMeter:
 
     def remaining_bytes(self, pending: int) -> float | None:
         """Rest of the current file + average size x files still queued."""
-        known = self.sizes + ([self.cur_total] if self.cur_total else [])
+        # Average over finished files once there are a few (steadier than
+        # counting the file in progress, which flips between front and rear).
+        known = self.sizes if len(self.sizes) >= 4 else self.sizes + (
+            [self.cur_total] if self.cur_total else []
+        )
         if not known:
             return None
         avg = sum(known) / len(known)
