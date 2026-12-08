@@ -103,7 +103,8 @@ working. Without a NAS, point the folder at HA's own disk (e.g. `/media/dashcam`
 and let the retention setting stop it filling up. Each clip is uploaded once, newest and
 most important first, to `Apps/Home Assistant/Dash Cam/<car>/<type>/<date>/` in
 your OneDrive. Clips already in the folder when you turn it on are uploaded too.
-If OneDrive can't be reached the upload waits and retries every 15 minutes.
+A failed upload is tried again twice, 30 seconds apart; if OneDrive still
+can't be reached the upload waits and retries every 15 minutes.
 The **OneDrive uploads pending** sensor shows the queue.
 
 Limits: HA's OneDrive integration takes files up to 250 MB, and larger clips

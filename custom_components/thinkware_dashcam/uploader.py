@@ -8,7 +8,8 @@ and Manual by default: continuous footage is several GB a day).
 * The download ledger records each upload (``"onedrive": <time>``), so
   nothing is uploaded twice and pending uploads survive a restart.
 * Turning the option on also uploads clips already in the local folder.
-* Uploads run one at a time. On failure (no internet, OneDrive signed out)
+* Uploads run one at a time. A failure is retried twice, 30 s apart; if it
+  still fails (no internet, OneDrive signed out)
   the queue waits and retries every ``RETRY_MINUTES``.
 * Files are placed in OneDrive under ``Apps/Home Assistant/<folder>/``
   (the only place HA's integration may write), e.g.
@@ -33,6 +34,10 @@ from .library import Library, category_for_prefix, parse_name
 _LOGGER = logging.getLogger(__name__)
 
 RETRY_MINUTES = 15
+# A failed upload is tried again this many times, this far apart, before the
+# queue waits RETRY_MINUTES (OneDrive has brief one-off failures).
+QUICK_RETRIES = 2
+QUICK_RETRY_SECONDS = 30
 # HA's OneDrive action reads the whole file into memory and refuses files
 # over 250 MB (its CONTENT_SIZE_LIMIT).
 MAX_UPLOAD_BYTES = 250 * 1024 * 1024
@@ -111,20 +116,11 @@ class OneDriveUploader:
                 )  # fmt: skip
                 self.library.mark(name, LEDGER_KEY, SKIPPED_TOO_LARGE)
             else:
-                try:
-                    await self.hass.services.async_call(
-                        "onedrive",
-                        "upload",
-                        {
-                            "config_entry_id": self.onedrive_entry_id,
-                            "filename": [path],
-                            "destination_folder": self._destination(name, category),
-                        },
-                        blocking=True,
-                    )
-                except (HomeAssistantError, ServiceNotFound, OSError) as err:
-                    # Offline, signed out, or OneDrive removed: wait for the
-                    # next retry instead of hammering it file after file.
+                err = await self._upload(name, path, category)
+                if err is not None:
+                    # Still failing after the quick retries (offline, signed
+                    # out, OneDrive removed): wait for the next retry instead
+                    # of hammering it file after file.
                     self.last_error = str(err) or type(err).__name__
                     _LOGGER.warning(
                         "OneDrive upload of %s failed, retrying in %d min: %s",
@@ -137,6 +133,39 @@ class OneDriveUploader:
                 self.last_error = None
             self.pending -= 1
             self._on_change()
+
+    async def _upload(self, name: str, path: str, category: str) -> Exception | None:
+        """Upload one clip; returns the last error, or None on success.
+
+        OneDrive sometimes fails a single request with a bare "UnknownError"
+        that works when tried again, so a failure is retried a few times
+        after a short pause before the queue falls back to RETRY_MINUTES.
+        """
+        last: Exception | None = None
+        for attempt in range(QUICK_RETRIES + 1):
+            if attempt:
+                await asyncio.sleep(QUICK_RETRY_SECONDS)
+            try:
+                await self.hass.services.async_call(
+                    "onedrive",
+                    "upload",
+                    {
+                        "config_entry_id": self.onedrive_entry_id,
+                        "filename": [path],
+                        "destination_folder": self._destination(name, category),
+                    },
+                    blocking=True,
+                )
+            except ServiceNotFound as err:
+                return err  # OneDrive integration not loaded: no point retrying now
+            except (HomeAssistantError, OSError) as err:
+                last = err
+                _LOGGER.debug(
+                    "OneDrive upload of %s failed (try %d): %s", name, attempt + 1, err
+                )
+            else:
+                return None
+        return last
 
     async def async_shutdown(self) -> None:
         if self._task and not self._task.done():
