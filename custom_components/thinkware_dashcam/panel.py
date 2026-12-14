@@ -213,7 +213,12 @@ class ThumbView(HomeAssistantView):
         hass = request.app[KEY_HASS]
         for entry in _loaded_entries(hass):
             if entry.entry_id == entry_id:
-                path = entry.runtime_data.library.thumb_path(name)  # validates name
+                # thumb_path validates the name and checks the file exists.
+                # That check touches the NAS share, so run it in the executor:
+                # a slow or lost share must never stall the event loop.
+                path = await hass.async_add_executor_job(
+                    entry.runtime_data.library.thumb_path, name
+                )
                 if path:
                     return web.FileResponse(
                         path, headers={"Cache-Control": "private, max-age=86400"}

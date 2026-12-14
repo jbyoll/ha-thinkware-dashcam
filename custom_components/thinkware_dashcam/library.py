@@ -97,7 +97,9 @@ class Library:
         self._cache_time = 0.0
         self._thumb_queue: asyncio.Queue[str] = asyncio.Queue()
         self._thumb_task: asyncio.Task | None = None
-        self._ffmpeg = shutil.which("ffmpeg")
+        # Path of ffmpeg, looked up in async_load (searching PATH is disk I/O,
+        # which must not run on the event loop).
+        self._ffmpeg: str | None = None
         # Telemetry summaries by filename (clips never change once saved).
         self._summaries: dict[str, dict[str, Any] | None] = {}
         # Newest GPS position seen, for the car's device tracker.
@@ -106,8 +108,9 @@ class Library:
 
     # --- ledger ----------------------------------------------------------------
     async def async_load(self) -> None:
-        """Read the ledger from .storage."""
+        """Read the ledger from .storage and find ffmpeg."""
         self.ledger = (await self._ledger_store.async_load()) or {}
+        self._ffmpeg = await self.hass.async_add_executor_job(shutil.which, "ffmpeg")
 
     def was_downloaded(self, name: str) -> bool:
         return name in self.ledger

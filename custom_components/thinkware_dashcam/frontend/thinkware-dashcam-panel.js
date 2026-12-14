@@ -80,13 +80,11 @@ class ThinkwareDashcamPanel extends HTMLElement {
       this._data = await this._hass.callWS({ type: "thinkware_dashcam/clips", force });
       this._error = null;
       // The integration was updated but this tab still runs the old panel
-      // (browsers keep it until a reload): reload once to pick up the new one.
+      // (browsers keep it until a reload). Never reload on our own: that would
+      // reload the whole Home Assistant frontend. Show a notice with a Reload
+      // button instead and let the user choose when.
       const v = this._data.version;
-      if (v && LOADED_VERSION && v !== LOADED_VERSION && sessionStorage.getItem("tw_dashcam_reload") !== v) {
-        sessionStorage.setItem("tw_dashcam_reload", v);
-        location.reload();
-        return;
-      }
+      this._newVersion = v && LOADED_VERSION && v !== LOADED_VERSION ? v : null;
     } catch (err) {
       this._error = err.message || String(err);
     }
@@ -155,6 +153,7 @@ class ThinkwareDashcamPanel extends HTMLElement {
           </select>
         </div>
       </div>
+      ${this._updateHtml()}
       <div class="content">${this._bodyHtml(clips)}</div>
       ${this._player ? this._playerHtml(clips) : ""}
     `;
@@ -166,6 +165,15 @@ class ThinkwareDashcamPanel extends HTMLElement {
     }
     this._wire(root, clips);
     if (this._player) this._loadVideo(clips);
+  }
+
+  // Notice shown when the server runs a newer panel than this tab loaded.
+  _updateHtml() {
+    if (!this._newVersion) return "";
+    return `<div class="update" role="status">
+        <span>Dash Cam was updated to ${esc(this._newVersion)}. Reload to use the new version.</span>
+        <button class="btn" id="reload">Reload</button>
+      </div>`;
   }
 
   // More than one camera set up: show car names and the car filter.
@@ -326,6 +334,8 @@ class ThinkwareDashcamPanel extends HTMLElement {
       this._limit = PAGE;
       this._render();
     });
+    // Reload only when the user asks for it (see _updateHtml).
+    root.getElementById("reload")?.addEventListener("click", () => location.reload());
     root.getElementById("more")?.addEventListener("click", () => {
       this._limit += PAGE;
       this._render();
@@ -641,6 +651,9 @@ const STYLE = `
   .size { color:var(--secondary-text-color); }
   .car { margin-left:8px; font-size:12px; color:var(--secondary-text-color); }
   .more { text-align:center; margin:24px 0; }
+  .update { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:8px 16px 0; padding:10px 14px; border-radius:12px;
+    background:var(--secondary-background-color); color:var(--primary-text-color); font-size:14px; }
+  .update span { flex:1; }
   .empty { text-align:center; color:var(--secondary-text-color); padding:80px 16px; }
   .empty .sub { font-size:13px; }
   .overlay { position:fixed; inset:0; z-index:10; background:rgba(0,0,0,.75); display:flex; align-items:center; justify-content:center; padding:16px; overflow:auto; }
