@@ -55,9 +55,17 @@ filter.
 
 ## Install (HACS)
 
-1. HACS > Integrations > ⋮ > Custom repositories > add
-   `https://github.com/jbyoll/ha-thinkware-dashcam` (type: Integration).
-2. Install **Thinkware Dash Cam Sync**, restart Home Assistant.
+1. In HACS, search for **Thinkware Dash Cam Sync** and download it.
+2. Restart Home Assistant.
+
+<details>
+<summary>Installing from the repository instead</summary>
+
+HACS > Integrations > ⋮ > Custom repositories > add
+`https://github.com/jbyoll/ha-thinkware-dashcam` (type: Integration), then
+download **Thinkware Dash Cam Sync** and restart Home Assistant.
+
+</details>
 
 ## Set up
 
