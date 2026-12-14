@@ -20,6 +20,8 @@ CONF_ONEDRIVE_CATEGORIES = "onedrive_categories"  # which clip types to copy
 DEFAULT_NAME = "Car"
 
 DEFAULT_MEDIA_DIR = "/media/dashcam"
+# How often to check the NAS folder is still there (Repairs warning).
+MEDIA_CHECK_MINUTES = 10
 DEFAULT_SCAN_INTERVAL = 120
 
 # --- Retention ---------------------------------------------------------------

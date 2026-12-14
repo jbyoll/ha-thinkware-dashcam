@@ -8,10 +8,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, RETENTION_CHECK_HOURS
+from .const import DOMAIN, MEDIA_CHECK_MINUTES, RETENTION_CHECK_HOURS
 from .coordinator import ThinkwareCoordinator
 from .panel import async_register_panel, async_remove_panel, async_setup_api
 from .uploader import RETRY_MINUTES
@@ -41,6 +42,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) -> bool:
     """Create the coordinator, the entity platforms and the sidebar panel."""
     coordinator = ThinkwareCoordinator(hass, entry)
+    # Warn in Repairs if the NAS folder is missing (not mounted), now and
+    # every few minutes; the warning clears itself once the folder is back.
+    await coordinator.async_check_media_dir()
+    entry.async_on_unload(
+        async_track_time_interval(
+            hass,
+            coordinator.async_check_media_dir,
+            timedelta(minutes=MEDIA_CHECK_MINUTES),
+            name="thinkware_dashcam media folder",
+        )
+    )
     await coordinator.library.async_load()  # "already downloaded" ledger
     await coordinator.async_load_settings()  # last camera settings read
     # Don't fail setup when the car is away: the first refresh just reports
@@ -87,6 +99,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ThinkwareConfigEntry) -
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         await entry.runtime_data.async_shutdown()
+        # A warning about a car that is no longer set up would never clear.
+        ir.async_delete_issue(hass, DOMAIN, entry.runtime_data.media_issue_id)
         others = [
             e
             for e in hass.config_entries.async_loaded_entries(DOMAIN)

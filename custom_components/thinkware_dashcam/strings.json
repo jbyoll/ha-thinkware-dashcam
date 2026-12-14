@@ -228,5 +228,11 @@
         "name": "Rear camera LED"
       }
     }
+  },
+  "issues": {
+    "media_dir_missing": {
+      "title": "Dash Cam {car}: NAS folder is missing",
+      "description": "The folder `{folder}` is not there, so clips from {car} cannot be saved or shown. This usually means the network storage is not connected, for example after Home Assistant was restored or moved, or while the NAS is offline.\n\nGo to **Settings > System > Storage** and check that the network storage is added (usage: Media) and connected. Nothing is written to Home Assistant's own disk in the meantime. This warning clears by itself within a few minutes of the folder coming back."
+    }
   }
 }

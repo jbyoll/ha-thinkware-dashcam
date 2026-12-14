@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -146,6 +147,40 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
                 entry.data.get(CONF_FOLDER) or entry.data.get(CONF_NAME) or entry.title,
                 self._push,
             )
+
+    # --- NAS folder ----------------------------------------------------------
+    @property
+    def media_issue_id(self) -> str:
+        """Repairs issue shown while this car's NAS folder is missing."""
+        return f"media_dir_missing_{self.entry.entry_id}"
+
+    async def async_check_media_dir(self, _now: Any = None) -> bool:
+        """Is the NAS folder there? Show or clear the Repairs warning.
+
+        Runs at setup, every few minutes and before each sync. A missing
+        folder usually means the network storage is not mounted (after a
+        restore or a NAS outage). Clips are never written to Home Assistant's
+        own disk instead, so the warning tells the user why nothing syncs.
+        isdir touches the disk, so it runs in a worker thread.
+        """
+        there = await self.hass.async_add_executor_job(os.path.isdir, self.base_dir)
+        if there:
+            ir.async_delete_issue(self.hass, DOMAIN, self.media_issue_id)
+        else:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self.media_issue_id,
+                is_fixable=False,
+                is_persistent=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="media_dir_missing",
+                translation_placeholders={
+                    "car": self.entry.title,
+                    "folder": self.base_dir,
+                },
+            )
+        return there
 
     # --- polling -------------------------------------------------------------
     async def _async_update_data(self) -> SyncState:
@@ -343,7 +378,7 @@ class ThinkwareCoordinator(DataUpdateCoordinator[SyncState]):
         state.last_error = None
         self._push()
         try:
-            if not await self.hass.async_add_executor_job(os.path.isdir, self.base_dir):
+            if not await self.async_check_media_dir():
                 raise ThinkwareError(
                     f"Media folder {self.base_dir} does not exist. Add the NAS "
                     "share under Settings > System > Storage (usage: Media)."
