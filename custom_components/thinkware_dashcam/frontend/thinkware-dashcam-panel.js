@@ -945,6 +945,7 @@ const STYLE = `
   .range input { font:inherit; font-size:13px; padding:5px 8px; margin-left:4px; border-radius:8px; border:1px solid var(--divider-color);
                  background:var(--card-background-color); color:var(--primary-text-color); color-scheme:light dark; }
   .btn.small { font-size:12px; padding:5px 10px; }
+  .range[hidden] { display:none; } /* display:flex above would override [hidden] */
   #mapwrap[hidden] { display:none; }
   .bigmap { position:relative; height:min(55vh, 520px); margin:12px 16px 0; border-radius:12px; overflow:hidden; background:#0f172a; }
   .bigmap ha-map { display:block; height:100%; }
