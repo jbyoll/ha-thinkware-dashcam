@@ -3,6 +3,8 @@
 * WebSocket ``thinkware_dashcam/clips``: catalogue of downloaded clips,
   with signed thumbnail URLs, plus each camera's sync status.
 * WebSocket ``thinkware_dashcam/sync``: start a sync now.
+* WebSocket ``thinkware_dashcam/routes``: a short GPS outline of every clip,
+  for the panel's map search (kept out of ``clips`` so that stays small).
 * HTTP ``/api/thinkware_dashcam/thumb/<entry_id>/<file>.jpg``: thumbnails
   (auth required; the panel gets signed URLs so plain <img> tags work).
 * The panel itself: a plain web component in ``frontend/``, registered with
@@ -68,6 +70,7 @@ async def async_setup_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_clips)
     websocket_api.async_register_command(hass, ws_sync)
     websocket_api.async_register_command(hass, ws_telemetry)
+    websocket_api.async_register_command(hass, ws_routes)
 
 
 async def async_register_panel(hass: HomeAssistant) -> None:
@@ -151,11 +154,29 @@ async def ws_clips(
                         refresh_token_id=connection.refresh_token_id,
                     )
                 channels[ch] = {**info, "thumb": thumb}
-            clips.append({**clip, "entry_id": entry.entry_id, "channels": channels})
+            item = {**clip, "entry_id": entry.entry_id, "channels": channels}
+            if tel := clip.get("telemetry"):
+                # The route goes out through thinkware_dashcam/routes instead.
+                item["telemetry"] = {k: v for k, v in tel.items() if k != "route"}
+            clips.append(item)
     clips.sort(key=lambda c: c["recorded"], reverse=True)
     connection.send_result(
         msg["id"], {"cameras": cameras, "clips": clips, "version": _version(hass)}
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/routes"})
+@websocket_api.async_response
+async def ws_routes(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """GPS outline of every clip that has one, for the panel's map search."""
+    routes: list[dict[str, Any]] = []
+    for entry in _loaded_entries(hass):
+        for clip in await entry.runtime_data.library.async_clips():
+            if path := (clip.get("telemetry") or {}).get("route"):
+                routes.append({"entry_id": entry.entry_id, "id": clip["id"], "route": path})
+    connection.send_result(msg["id"], {"routes": routes})
 
 
 @websocket_api.websocket_command(

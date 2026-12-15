@@ -127,6 +127,17 @@ clip, grouped by day with thumbnails. Filter by type (Event, Parking...),
 camera (Front/Rear) and period; click a clip to play it, switch between the
 Front and Rear views, step through clips with the arrow keys, or download it.
 
+**Finding a clip.**
+
+* **By date and time:** choose **Pick dates…** in the period list, then set a
+  day range and, if you like, a time of day (for example 17:00 to 18:30 on any
+  day in that range; a window like 22:00 to 02:00 runs over midnight).
+* **By place:** switch from **List** to **Map**. Every matching clip's route is
+  drawn on the map, coloured by type. Move or zoom the map and the list below
+  shows only the clips that pass through that area. Tap a route to play it.
+  Both searches work together: pick a day, then zoom in on where you were.
+  Clips without a GPS fix (the camera had none yet) don't appear on the map.
+
 **GPS and G-force.** Thinkware clips carry the camera's GPS (once a second) and
 G-sensor (10 times a second). The player shows the route on a map with a dot
 that follows the video, plus a speed and G-force graph. Click the graph to jump.

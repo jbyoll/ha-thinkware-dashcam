@@ -19,5 +19,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/jbyoll/ha-thinkware-dashcam/issues",
   "requirements": [],
-  "version": "0.9.3"
+  "version": "0.10.0b1"
 }

@@ -265,6 +265,27 @@ def _gps_accel(gps: list[list[Any]]) -> tuple[float | None, float | None]:
     return round(max(0.0, -min(rates)), 2), round(max(0.0, max(rates)), 2)
 
 
+ROUTE_STEP_S = 10  # seconds between route points kept for the map search
+
+
+def route(gps: list[list[Any]]) -> list[list[float]]:
+    """Short outline of a clip's GPS track for the panel's map search.
+
+    One point every ROUTE_STEP_S seconds plus the last one, rounded to ~1 m,
+    repeated points dropped (a parked car would otherwise give 6 identical).
+    """
+    pts: list[list[float]] = []
+    last_t: float | None = None
+    for i, p in enumerate(gps):
+        if last_t is not None and p[0] - last_t < ROUTE_STEP_S and i < len(gps) - 1:
+            continue
+        pt = [round(p[1], 5), round(p[2], 5)]
+        if not pts or pts[-1] != pt:
+            pts.append(pt)
+        last_t = p[0]
+    return pts
+
+
 def _summary(g, gps, dt, first_utc) -> dict[str, Any]:
     peak_g, peak_t = _peak(dynamic_g(g, dt), dt)
     jolt_g, jolt_t = _peak(jolts(g, dt), dt)
@@ -284,4 +305,5 @@ def _summary(g, gps, dt, first_utc) -> dict[str, Any]:
         "start": gps[0][1:3] if gps else None,
         "end": gps[-1][1:3] if gps else None,
         "utc_start": first_utc.isoformat() if first_utc else None,
+        "route": route(gps),  # for the map search (sent separately, see panel.py)
     }

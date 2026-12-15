@@ -29,7 +29,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import CATEGORIES, DOMAIN
-from .telemetry import TELEMETRY_VERSION, TelemetryError, extract
+from .telemetry import TELEMETRY_VERSION, TelemetryError, extract, route
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -410,7 +410,12 @@ def _read_summary(path: str) -> dict[str, Any] | None:
     data = _read_json(path)
     if not isinstance(data, dict) or data.get("v") != TELEMETRY_VERSION:
         return None  # missing or made by an older version: extract again
-    return data.get("summary")
+    summary = data.get("summary")
+    if isinstance(summary, dict) and "route" not in summary:
+        # Made before the map search (v0.10): work the route out from the
+        # GPS track already in the file instead of extracting it again.
+        summary["route"] = route(data.get("gps") or [])
+    return summary
 
 
 def _thumb_name(video_name: str) -> str:
